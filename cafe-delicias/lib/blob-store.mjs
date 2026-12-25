@@ -2,7 +2,7 @@ import {initialState} from './seed.mjs';
 
 // Private Blob is the shared source of truth. Never use /tmp for durable data.
 export class BlobStore {
-  constructor({sdk,key='system/loja.json'}={}){this.sdk=sdk;this.key=key;}
+  constructor({sdk,key='system/loja.json',prefix=''}={}){this.sdk=sdk;this.prefix=prefix;this.key=prefix+key;}
   async client(){return this.sdk??=await import('@vercel/blob');}
   async snapshot(){
     const sdk=await this.client();
@@ -37,6 +37,6 @@ export class BlobStore {
     }
     const error=new Error('A loja recebeu alterações simultâneas. Tente novamente.');error.status=409;throw error;
   }
-  async saveAsset(path,bytes,contentType){const sdk=await this.client();await sdk.put(path,bytes,{access:'private',addRandomSuffix:false,allowOverwrite:false,contentType});}
-  async readAsset(path){const sdk=await this.client();const result=await sdk.get(path,{access:'private',useCache:false});if(!result)return null;return Buffer.from(await new Response(result.stream).arrayBuffer());}
+  async saveAsset(path,bytes,contentType){const sdk=await this.client();await sdk.put(this.prefix+path,bytes,{access:'private',addRandomSuffix:false,allowOverwrite:false,contentType});}
+  async readAsset(path){const sdk=await this.client();const result=await sdk.get(this.prefix+path,{access:'private',useCache:false});if(!result)return null;return Buffer.from(await new Response(result.stream).arrayBuffer());}
 }

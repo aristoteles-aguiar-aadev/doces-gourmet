@@ -1,9 +1,10 @@
+import {deploymentOptions} from '../lib/deployment.mjs';
 import {createApp} from '../server.mjs';
 
 let application;
 export default async function handler(request,response){
   try{
-    application??=createApp({serverless:true});
+    application??=createApp(deploymentOptions(process.env));
     const app=await application;
     const incoming=new URL(request.url,'http://localhost');
     const route=incoming.searchParams.get('__route');

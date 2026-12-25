@@ -17,9 +17,9 @@
 
 <body class="admin-body">
     <header class="admin-header">
-        <div class="container"><a class="wordmark" href="/"><span class="wordmark-name">Dois Amores</span><small
-                    class="wordmark-caption"><span aria-hidden="true">&#9829;</span> Doceria <span
-                        aria-hidden="true">&#9829;</span></small></a>
+        <div class="container"><a class="wordmark header-wordmark" href="/" aria-label="Dois Amores Doceria, início"><img
+          src="/dois-amores-doceria-cabecalho.png" width="821" height="221" alt=""></a>
+
             <div class="admin-header-actions"><a href="/" target="_blank" rel="noopener">Ver minha loja ↗</a><button
                     id="logout" class="text-button" hidden>Sair</button></div>
         </div>
@@ -29,11 +29,10 @@
             <h1>Painel Administrativo</h1>
             <p>Entre para gerenciar produtos e pedidos.</p>
             <form id="login-form" method="post">
-                <label>Usuário<input type="text" name="username" autocomplete="username"
-                        autocapitalize="none" spellcheck="false" required maxlength="100"></label>
-                <label>Senha<input type="password" name="password"
-                        autocomplete="current-password" required minlength="12" maxlength="200"
-                        placeholder="Sua senha de acesso"></label>
+                <label>Usuário<input type="text" name="username" autocomplete="username" autocapitalize="none"
+                        spellcheck="false" required maxlength="100"></label>
+                <label>Senha<input type="password" name="password" autocomplete="current-password" required
+                        minlength="12" maxlength="200" placeholder="Sua senha de acesso"></label>
                 <div class="error-message" id="login-error" role="alert" hidden></div><button
                     class="button primary full" type="submit">Entrar no painel →</button>
             </form>
@@ -62,6 +61,15 @@
                     <p>O status financeiro é confirmado pelo Mercado Pago.</p><button class="button secondary"
                         id="refresh-orders">Atualizar pedidos</button>
                 </div>
+                <form class="orders-report-form" action="/api/admin/orders/report" method="get" target="_blank" rel="noopener">
+                    <div>
+                        <h2>Relatório de pedidos</h2>
+                        <p>Deixe as datas vazias para incluir todos os pedidos.</p>
+                    </div>
+                    <label>Data inicial<input type="date" name="from"></label>
+                    <label>Data final<input type="date" name="to"></label>
+                    <button class="button secondary" type="submit">Exportar relatório A4 / PDF ↗</button>
+                </form>
                 <div id="admin-orders" class="orders-list"></div>
                 <p class="admin-footer-note">Pedidos com pagamento pendente mantêm o estoque reservado. Não produza nem
                     entregue antes da confirmação. Use “Consultar pagamento” para conferir diretamente no provedor. Para
@@ -74,7 +82,7 @@
                             maxlength="300"
                             placeholder="Rua, número, bairro, cidade e referência"></textarea></label><label>Horário de
                         atendimento<input name="hours" maxlength="200"
-                            placeholder="Ex.: Segunda a sábado, das 9h às 18h"></label><label>WhatsApp com DDD<input
+                            placeholder="Ex.: Terça a sábado, das 9h às 18h"></label><label>WhatsApp com DDD<input
                             name="whatsapp" type="tel" maxlength="20" placeholder="Ex.: 85999999999"></label><label
                         class="switch"><input name="deliveryEnabled" type="checkbox"><span>Oferecer entrega em
                             domicílio</span></label>
@@ -92,8 +100,7 @@
                     <h2>Pagamentos e segurança</h2>
                     <p id="gateway-status" class="field-help"></p>
                     <p class="field-help">A ativação usa MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET e PUBLIC_BASE_URL no
-                        servidor. Segredos não são exibidos nem enviados pelo painel. O checkout oferece PIX, boleto,
-                        crédito e débito conforme a disponibilidade do Mercado Pago.</p>
+                        servidor. Segredos não são exibidos nem enviados pelo painel. O checkout oferece PIX, crédito e débito conforme a disponibilidade do Mercado Pago.</p>
                     <h2>Uma cópia dos seus dados</h2>
                     <p class="field-help">Baixe o catálogo e o histórico de pedidos. As fotos enviadas são armazenadas
                         separadamente; inclua-as também na sua rotina de backup. O arquivo de backup contém dados dos
