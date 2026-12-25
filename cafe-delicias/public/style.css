@@ -83,3 +83,19 @@
 .payment-dialog-body > .summary-line { margin-bottom: 16px; }
 #payment-loading, #payment-status-fields { font-size: 13px; }
 #payment-status-fields { margin-top: 16px; text-align: left; overflow-wrap: anywhere; }
+
+
+.admin-tabs{flex-wrap:wrap}
+#tab-kitchen{padding:12px 0 60px;overflow-wrap:anywhere;scroll-margin-top:100px}
+#tab-kitchen h2{font:600 clamp(26px,4vw,38px) 'Playfair Display',serif;margin:24px 0 10px}
+#tab-kitchen p{line-height:1.6;margin:10px 0 16px}
+#tab-kitchen summary{cursor:pointer;color:var(--rose-dark);padding:16px 0;font-weight:700}
+.k-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:16px;margin-bottom:16px}
+.k-box{padding:20px;background:var(--paper);border:1px solid var(--line);border-radius:20px;margin:16px 0}
+.k-box h3{margin:0 0 8px}
+.k-row{display:flex;gap:14px;flex-wrap:wrap;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
+.k-row strong{color:var(--rose-dark)}
+#tab-kitchen label{display:grid;gap:6px;font-size:14px;font-weight:600;min-width:0}
+#tab-kitchen :is(input,select,textarea){font:inherit;background:white;color:var(--chocolate);border:1px solid var(--line);border-radius:10px;width:100%;min-width:0;padding:12px}
+#tab-kitchen .button{font-size:14px;margin:3px;min-height:42px;padding:10px 16px}
+.cart-footer .wa-order{margin-top:8px}

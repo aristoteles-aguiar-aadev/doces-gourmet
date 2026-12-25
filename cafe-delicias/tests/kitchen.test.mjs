@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {change,overview} from '../lib/kitchen.mjs';
+import {createApp} from '../server.mjs';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+const state=()=>({products:[{name:'Bolo',id:'b',price:500}],orders:[]});
+test('ficha calcula custo, margem e atualiza preço somente após confirmação',()=>{
+ const s=state();
+ const ingredient={action:'ingredient',name:'Açúcar',price:1000,unit:'g',qty:100000};
+ const id=change(s,{version:0,...ingredient}).ingredients[0].id;
+ const recipe={action:'recipe',product:'b',yieldCount:2,extra:200,margin:5000,lines:[{id,qty:20000}]};
+ assert.throws(()=>change(s,{...recipe,version:1,margin:10000}));
+ assert.throws(()=>change(s,{...recipe,version:1,yieldCount:0}));
+ const r=change(s,{...recipe,version:1}).recipes[0];
+ assert.deepEqual([r.batch,r.unit,r.suggested,r.price],[400,200,400,500]);
+ change(s,{...ingredient,id,version:2,price:2000});
+ assert.equal(overview(s).recipes[0].suggested,600);
+ assert.equal(s.products[0].price,500);
+ change(s,{version:3,action:'price',product:'b',price:500});
+ assert.equal(s.products[0].price,600);
+});
+test('agenda valida datas, preserva preço e não duplica receitas',()=>{
+ const s=state();
+ const job={action:'job',customer:'Cliente teste',contact:'Contato',version:0,price:500,qty:3,production:'2026-12-25',due:'2026-12-26',product:'b'};
+ assert.throws(()=>change(s,{...job,due:'2026-02-30'}));
+ assert.throws(()=>change(s,{...job,due:'2026-12-24'}));
+ const id=change(s,job).jobs[0].id;
+ assert.throws(()=>change(s,job));
+ s.products[0].price=900;
+ const payment={action:'payment',id,date:job.due};
+ change(s,{...payment,version:1});
+ change(s,{...payment,version:2});
+ assert.deepEqual(overview(s).ledger.map(i=>i.amount),[1500]);
+ assert.throws(()=>change(s,{action:'status',status:'Cancelada',id,version:3}));
+});
+test('financeiro contabiliza apenas venda paga e bloqueia estorno duplicado',()=>{
+ const s=state(),date='2026-12-25';
+ s.orders=['paid','refunded'].map(status=>({id:status,total:500,status,createdAt:date+'T12:00Z'}));
+ const id=change(s,{action:'entry',kind:'out',amount:200,name:'Compra',date,version:0}).entries[0].id;
+ assert.equal(overview(s).ledger.reduce((a,i)=>a+i.amount,0),300);
+ change(s,{action:'reverse',id,date,version:1});
+ assert.throws(()=>change(s,{action:'reverse',id,date,version:2}));
+ assert.equal(overview(s).ledger.reduce((a,i)=>a+i.amount,0),500);
+});
+test('API privada exige login e persiste sem expor custos no catálogo',async t=>{
+ const directory=await mkdtemp(join(tmpdir(),'kitchen-'));
+ const app=await createApp({dataDir:directory,adminPassword:'teste-cozinha-123',quiet:true});
+ await new Promise(resolve=>app.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{app.close();await rm(directory,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+app.address().port;
+ let cookie='';
+ const call=(path,body)=>fetch(base+'/api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Shop-Request':'1',Origin:base,Cookie:cookie},body:JSON.stringify(body)});
+ assert.equal((await call('admin/kitchen')).status,401);
+ const login=await call('login',{username:'admin',password:'teste-cozinha-123'});
+ cookie=login.headers.get('set-cookie').split(';')[0];
+ const b={action:'ingredient',version:0,name:'Ingrediente privado',price:450,unit:'ml',qty:10000};
+ assert.equal((await call('admin/kitchen',b)).status,200);
+ assert.equal((await call('admin/kitchen',b)).status,409);
+ assert.equal((await (await call('admin/kitchen')).json()).ingredients[0].name,b.name);
+ assert.ok(!(await (await call('catalog')).text()).includes(b.name));
+});

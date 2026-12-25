@@ -1,3 +1,4 @@
+import {overview,change} from './lib/kitchen.mjs';
 import http from 'node:http';
 import {readFile,writeFile,mkdir,readdir,unlink} from 'node:fs/promises';
 import {join,dirname,extname} from 'node:path';
@@ -304,6 +305,13 @@ export async function createApp(options={}) {
         const s=await store.read();return json({products:s.products.filter(p=>p.active),settings:s.settings,categories,
           paymentsReady:ready()||transparentReady(),paymentPublicKey:transparentReady()?config.transparentPublicKey:null,
           ordersCheckout:transparentReady()&&process.env.MP_ORDERS_CHECKOUT==='true'});
+      }
+      if(path==='/api/admin/kitchen'){
+        if(req.method==='GET')return json(overview(await store.read()));
+        if(req.method==='POST'){
+          const input=await body(req,40000);
+          return json(await store.update(state=>change(state,input)));
+        }
       }
       if(path==='/api/admin/products'){
         if(req.method==='GET')return json({products:(await store.read()).products,categories});
