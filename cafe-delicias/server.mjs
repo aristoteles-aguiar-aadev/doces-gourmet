@@ -1,5 +1,5 @@
 import {insights,recordEvent} from './lib/insights.mjs';
-import {overview,change} from './lib/kitchen.mjs';
+import {overview,change,proposal} from './lib/kitchen.mjs';
 import http from 'node:http';
 import {readFile,writeFile,mkdir,readdir,unlink} from 'node:fs/promises';
 import {join,dirname,extname} from 'node:path';
@@ -308,6 +308,12 @@ export async function createApp(options={}) {
         const s=await store.read();return json({products:s.products.filter(p=>p.active),settings:s.settings,categories,
           paymentsReady:ready()||transparentReady(),paymentPublicKey:transparentReady()?config.transparentPublicKey:null,
           ordersCheckout:transparentReady()&&process.env.MP_ORDERS_CHECKOUT==='true'});
+      }
+      if(path==='/api/proposal'&&req.method==='POST'){
+        const input=await body(req,1024);
+        const current=proposal(await store.read(),input?.token);
+        if(input.approve!==true||current.approved)return json(current);
+        return json(await store.update(state=>proposal(state,input.token,true)));
       }
       if(path==='/api/admin/insights'&&req.method==='GET'){
         const state=await store.read();

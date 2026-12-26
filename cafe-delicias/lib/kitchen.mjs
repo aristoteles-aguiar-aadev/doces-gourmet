@@ -1,3 +1,4 @@
+import {today,init,requirements,registerJob,advance,operate} from './operations.mjs';
 import {randomUUID} from 'node:crypto';
 import {ShopError} from './shop.mjs';
 
@@ -20,22 +21,24 @@ function find(list,id){
   return item;
 }
 function data(s){
-  return s.kitchen??={version:0,ingredients:[],recipes:[],jobs:[],entries:[]};
+  return init(s.kitchen??={version:0,ingredients:[],recipes:[],jobs:[],entries:[]});
 }
 function cost(k,r){
   const lines=r.lines.map(line=>{
     const i=find(k.ingredients,line.id);
     return {...line,name:i.name,unit:i.unit,cost:Math.round(i.price*line.qty/i.qty)};
   });
-  const batch=lines.reduce((sum,l)=>sum+l.cost,r.extra);
+  const batch=lines.reduce((sum,l)=>sum+l.cost,r.extra+(r.labor||0)+(r.energy||0)+(r.packaging||0));
   check(Number.isSafeInteger(batch),'Custo acima do limite.');
   const unit=Math.ceil(batch/r.yieldCount);
-  const suggested=Math.ceil(unit*10000/(10000-r.margin));
-  return {...r,lines,batch,unit,suggested};
+  const rate=r.rate||0;
+  const floor=Math.ceil(unit*10000/(10000-rate));
+  const suggested=Math.ceil(unit*10000/(10000-r.margin-rate));
+  return {...r,lines,batch,unit,suggested,floor};
 }
 export function overview(s){
   const k=data(s);
-  const products=s.products.map(({id,name,price,active})=>({id,name,price,active}));
+  const products=s.products.map(({id,name,price,active,stock})=>({id,name,price,active,stock}));
   const recipes=k.recipes.map(r=>{
     const p=products.find(p=>p.id===r.product);
     return {...cost(k,r),price:p?.price,name:p?.name??r.name};
@@ -43,8 +46,13 @@ export function overview(s){
   const sales=s.orders.filter(o=>o.status==='paid').map(o=>({
     name:'Loja • '+o.id.slice(0,8),date:new Date(o.paidAt||o.createdAt).toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'}),amount:o.total
   }));
-  const receipts=k.jobs.filter(j=>j.received).map(j=>({name:'Encomenda • '+j.customer,date:j.received,amount:j.total}));
-  return {...k,products,recipes,ledger:[...sales,...receipts,...k.entries]};
+  const receipts=k.jobs.flatMap(j=>[
+    ...(j.deposit?[{name:'Sinal • '+j.customer,date:j.depositDate,amount:j.deposit}]:[]),
+    ...(j.received&&j.total>(j.deposit||0)?[{name:'Encomenda • '+j.customer,date:j.received,amount:j.total-(j.deposit||0)}]:[])
+  ]);
+  const {inventory,plans}=requirements(k);
+  const jobs=k.jobs.map(j=>({...j,plan:plans.get(j.id)}));
+  return {...k,jobs,inventory,products,recipes,ledger:[...sales,...receipts,...k.entries]};
 }
 export function change(s,b){
   const k=data(s);
@@ -69,7 +77,9 @@ export function change(s,b){
       const lines=b.lines.map(l=>({id:find(k.ingredients,l?.id).id,qty:number(l.qty)}));
       check(new Set(lines.map(l=>l.id)).size===lines.length);
       const recipe={product:p.id,name:p.name,lines,yieldCount:number(b.yieldCount,1,100000),extra:number(b.extra,0),
-        margin:number(b.margin,0,9900),notes:label(b.notes||'—',2000)};
+        labor:number(b.labor??0,0),energy:number(b.energy??0,0),packaging:number(b.packaging??0,0),
+        rate:number(b.rate??0,0,9900),margin:number(b.margin,0,9900),notes:label(b.notes||'—',2000)};
+      check(recipe.rate+recipe.margin<10000,'Margem e taxas devem somar menos de 100%.');
       check(cost(k,recipe).unit>0,'Custo abaixo de um centavo.');
       k.recipes=k.recipes.filter(r=>r.product!==p.id);
       k.recipes.push(recipe);
@@ -83,25 +93,59 @@ export function change(s,b){
       p.updatedAt=new Date().toISOString();
       break;
     }
+    case 'counter':{
+      const p=find(s.products,b.product);
+      const qty=number(b.qty,1,10000);
+      check(p.active&&p.stock>=qty&&p.price===b.price,'Estoque ou preço mudou. Atualize a página.');
+      check(['Pix','Cartão','Dinheiro'].includes(b.method));
+      const stamp=today();
+      p.stock-=qty;
+      k.jobs.push({id,channel:'PDV',productId:p.id,product:p.name,qty,total:qty*p.price,
+        customer:label(b.customer||'Balcão'),contact:label(b.contact||'—',60),method:b.method,
+        received:stamp,completed:stamp,production:stamp,due:stamp,status:'Entregue',notes:'Pronta entrega'});
+      break;
+    }
+    case 'quote':{
+      const p=find(s.products,b.product);
+      check(['kg','fatia','convidado','unidade'].includes(b.basis));
+      const qty=number(b.qty,1,10000),count=number(b.count,1,1000000);
+      const unit=number(b.unitPrice,1,1000000),extra=number(b.surcharge,0);
+      const total=number(Math.round(count*unit/100)+extra,1,100000000);
+      check(date(b.production)<=date(b.due)&&date(b.valid)>=today()&&b.valid<=b.production,'Revise validade, produção e entrega.');
+      k.quotes.push({id,token:randomUUID(),productId:p.id,product:p.name,qty,total,unit,count,extra,basis:b.basis,
+        customer:label(b.customer),contact:label(b.contact,60),description:label(b.description,500),
+        production:b.production,due:b.due,valid:b.valid,status:'Proposta'});
+      break;
+    }
+    case 'withdrawQuote':{
+      const q=find(k.quotes,b.id);
+      check(q.status==='Proposta');
+      q.status='Retirada';break;
+    }
     case 'job':{
       const p=find(s.products,b.product);
       const qty=number(b.qty,1,10000);
       check(p.price===b.price,'O preço mudou. Atualize o painel.');
       check(date(b.production)<=date(b.due),'A produção deve ocorrer até a entrega.');
-      k.jobs.push({id,customer:label(b.customer),contact:label(b.contact,60),product:p.name,qty,total:p.price*qty,
-        production:b.production,due:b.due,status:'Agendada',notes:label(b.notes||'—',500)});
+      const job={id,token:randomUUID(),customer:label(b.customer),contact:label(b.contact,60),product:p.name,qty,total:p.price*qty,
+        production:b.production,due:b.due,status:'Agendada',notes:label(b.notes||'—',500)};
+      registerJob(k,job,p,b);
+      k.jobs.push(job);
       break;
     }
     case 'status':{
       const j=find(k.jobs,b.id);
-      check(['Agendada','Em produção','Pronta','Entregue','Cancelada'].includes(b.status));
+      check(j.channel!=='PDV','Venda de balcão concluída.');
+      check(['Agendada','Em produção','Pronta','Em rota','Entregue','Cancelada'].includes(b.status));
       check(!(j.received&&b.status==='Cancelada'),'Estorne o recebimento antes de cancelar.');
-      j.status=b.status;
+      advance(k,j,b.status);
       break;
     }
     case 'payment':{
       const j=find(k.jobs,b.id);
+      check(j.channel!=='PDV','Venda de balcão concluída.');
       check(j.status!=='Cancelada','Encomenda cancelada.');
+      if(b.date===null&&!j.received&&j.deposit||b.date===null&&j.deposit===j.total){j.deposit=0;delete j.depositDate;}
       j.received=b.date===null?null:date(b.date);
       break;
     }
@@ -116,8 +160,32 @@ export function change(s,b){
       k.entries.push({id,name:'Estorno • '+item.name,amount:-item.amount,date:date(b.date),reversal:true});
       break;
     }
-    default:throw new ShopError('Operação desconhecida.');
+    default:operate(k,b,id);
   }
   k.version++;
   return overview(s);
+}
+
+
+export function proposal(s,token,approve=false){
+  const k=data(s);
+  if(typeof token!=='string'||token.length!==36)throw new ShopError('Link inválido.',404);
+  const quote=k.quotes.find(q=>q.token===token);
+  let job=k.jobs.find(j=>j.token===token);
+  if(!quote&&!job)throw new ShopError('Link inválido.',404);
+  if(approve&&!job){
+    check(quote.status==='Proposta'&&quote.valid>=today(),'Proposta indisponível.');
+    const p=find(s.products,quote.productId);
+    job={id:randomUUID(),token,product:quote.product,qty:quote.qty,total:quote.total,customer:quote.customer,
+      contact:quote.contact,production:quote.production,due:quote.due,notes:quote.description,status:'Agendada'};
+    registerJob(k,job,p,{channel:'Evento'});
+    k.jobs.push(job);quote.status='Aprovada';k.version++;
+    (s.managementEvents??=[]).push({actor:'Cliente',action:'Aprovação de orçamento',at:new Date().toISOString()});
+    s.managementEvents=s.managementEvents.slice(-500);
+  }
+  const item=job||quote;
+  return {product:item.product,qty:item.qty,total:item.total,due:item.due,
+    status:!job&&quote.status==='Proposta'&&quote.valid<today()?'Expirada':item.status,
+    mode:item.mode||'pickup',received:!!job?.received,deposit:job?.deposit||0,
+    description:quote?.description,valid:quote?.valid,approved:Boolean(job)};
 }

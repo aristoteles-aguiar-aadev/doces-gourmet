@@ -278,3 +278,32 @@ if(params.has('pedido')&&params.has('chave')){
   const saved=savedReceipt();
   if(saved?.transparent&&saved.id&&saved.key)receipt(saved.id,saved.key);
 }
+
+;(function(){
+ const key=location.hash.match(/^#pedido=([a-f0-9-]{36})$/i)?.[1];
+ if(!key)return;
+ const dialog=document.createElement('dialog');
+ dialog.className='payment-dialog order-tracker';
+ dialog.setAttribute('aria-label','Detalhes da encomenda');
+ document.body.append(dialog);
+ dialog.showModal();
+ const br=d=>d.split('-').reverse().join('/');
+ async function refresh(approve=false){
+   dialog.textContent='Consultando encomenda…';
+   try{
+     const response=await fetch('/api/proposal',{method:'POST',headers:{'Content-Type':'application/json','X-Shop-Request':'1'},body:JSON.stringify({token:key,approve})});
+     const q=await response.json();
+     if(!response.ok)throw Error(q.error||'Link indisponível.');
+     dialog.innerHTML=`<h2>${esc(q.product)} • ${q.qty} un.</h2>
+       <p>${esc(q.description||'')}</p><p>${q.mode==='delivery'?'Entrega':'Retirada'} em ${br(q.due)}</p>
+       <h3>${money(q.total)} • ${esc(q.status)}</h3>
+       <p>${q.approved?(q.received?'Pago':'Saldo: '+money(q.total-q.deposit)):'Validade: '+br(q.valid)}</p>
+       ${q.status==='Proposta'?'<button type="button" class="button primary">Aprovar orçamento</button>':''}`;
+     const approveButton=dialog.querySelector('button');
+     if(approveButton)approveButton.onclick=()=>{if(confirm('Aprovar o orçamento e confirmar a encomenda?'))refresh(true)};
+   }catch(error){dialog.textContent=error.message;}
+   const close=document.createElement('button');close.className='button secondary';close.textContent='Fechar';close.onclick=()=>dialog.close();
+   dialog.append(close);
+ }
+ refresh();
+})();

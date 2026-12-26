@@ -105,14 +105,14 @@ const empty='<p>Nenhum registro neste período.</p>';
 const product=(v)=>choose('Produto','product',model.products.map(p=>[p.id,p.name+' • '+money(p.price)]),v);
 const amount=n=>Math.round(Number(n)*100);
 const fixed=n=>(n/100).toFixed(2);
-const status=['Agendada','Em produção','Pronta','Entregue','Cancelada'];
+const status=['Agendada','Em produção','Pronta','Em rota','Entregue','Cancelada'];
 function agenda(){
- const jobs=model.jobs.filter(j=>!day||j.production===day||j.due===day).sort((a,b)=>a.production.localeCompare(b.production));
- return `<h2>Agenda de produção</h2><p>Encomendas manuais, sem reserva de estoque. Registre aqui os pedidos confirmados pelo WhatsApp.</p>
- <details><summary>+ Nova encomenda</summary>${form('job',field('Cliente','customer')+field('Contato','contact')+product()+num('Quantidade','qty',1,1,1)+field('Produção','production',day||today(),'date')+field('Entrega','due',day||today(),'date')+'<label>Detalhes e horário<textarea name="notes" maxlength="500"></textarea></label>','Agendar encomenda')}</details>
+ const jobs=model.jobs.filter(j=>j.channel!=='PDV'&&(!day||j.production===day||j.due===day)).sort((a,b)=>a.production.localeCompare(b.production));
+ return `<h2>Agenda de produção</h2><p>Pedidos com ficha reservam insumos. Itens sem ficha seguem o fluxo manual. Configure frete e capacidade em Delivery.</p>
+ <details><summary>+ Nova encomenda</summary>${form('job',field('Cliente','customer')+field('Contato','contact')+product()+choose('Canal','channel',['Balcão','WhatsApp','Evento'].map(v=>[v,v]))+num('Sinal já recebido (R$)','deposit',0,0)+choose('Modalidade','mode',[['pickup','Retirada'],['delivery','Entrega']])+'<label>Horário<input type="time" name="time"></label><label>Região<select name="zone"><option value="">Selecione</option>'+options(model.zones.map(z=>[z.id,z.name+' • '+money(z.fee)]))+'</select></label><label>Endereço<input name="address" maxlength="250"></label>'+num('Quantidade','qty',1,1,1)+field('Produção','production',day||today(),'date')+field('Entrega','due',day||today(),'date')+'<label>Detalhes e horário<textarea name="notes" maxlength="500"></textarea></label>','Agendar encomenda')}</details>
  <div class="k-row">${field('Produção ou entrega','day',day,'date')}${btn('Todas as datas','all')}</div>`+
- (jobs.map(j=>box(`${br(j.production)} • ${j.qty} × ${j.product}`,`<p>${esc(j.customer)} • ${esc(j.contact)}<br>Entrega ${br(j.due)} • ${money(j.total)} • ${j.received?'Pago em '+br(j.received):'Sem recebimento'}<br>${esc(j.notes)}</p>
- <div class="k-row"><label>Etapa<select data-job="${j.id}">${options(status.map(s=>[s,s]),j.status)}</select></label>${j.status==='Cancelada'?'':btn(j.received?'Desfazer recebimento':'Receber hoje','payment',j.id)}</div>`)).join('')||empty);
+ (jobs.map(j=>box(`${br(j.production)} • ${j.qty} × ${j.product}`,`<p>${esc(j.customer)} • ${esc(j.contact)}<br>Entrega ${br(j.due)} • ${money(j.total)} • ${j.received?'Pago em '+br(j.received):'Saldo '+money(outstanding(j))+' • Sinal '+money(j.deposit||0)}<br>${esc(j.notes)}<br>${esc(j.mode==='delivery'?'Entrega • '+j.zone:'Retirada')} ${esc(j.time)} • ${j.materials?'Com ficha':'Manual sem ficha'} ${j.proof?' • Recebido: '+esc(j.proof):''}${j.cost!=null?' • Custo '+money(j.cost)+' • Resultado sem frete '+money(j.total-(j.freight||0)-j.cost):''}</p>
+ <div class="k-row">${j.token?btn('Copiar acompanhamento','link',j.token):''}<label>Etapa<select data-job="${j.id}">${options(status.map(s=>[s,s]),j.status)}</select></label>${j.status==='Cancelada'?'':btn(j.received?'Desfazer recebimento':'Receber saldo hoje','payment',j.id)+(j.deposit&&!j.received?btn('Remover sinal','refund',j.id):'')}</div>`)).join('')||empty);
 }
 function ingredients(){
  const i=model.ingredients.find(i=>i.id===editing);
@@ -123,20 +123,108 @@ function ingredients(){
 function recipes(){
  const r=model.recipes.find(r=>r.product===(editing||model.products[0]?.id));
  const inputs=model.ingredients.map(i=>`<label>${esc(i.name)} (${i.unit})<input type="number" min="0" step="0.01" name="i${i.id}" value="${(r?.lines.find(l=>l.id===i.id)?.qty/100)||''}"></label>`).join('');
- return '<h2>Fichas técnicas</h2><p>Informe as quantidades por lote. A sugestão divide o custo unitário por 1 menos a margem desejada. Inclua embalagem, mão de obra e demais despesas nos extras.</p>'+
- (inputs&&model.products.length?form('recipe',product(editing)+num('Rendimento (unidades)','yieldCount',r?.yieldCount||1,1,1)+num('Extras do lote (R$)','extra',r?fixed(r.extra):0,0)+num('Margem alvo (%)','margin',r?fixed(r.margin):30,0)+inputs+`<label>Modo de preparo<textarea name="notes" maxlength="2000">${esc(r?.notes||'')}</textarea></label>`,'Salvar e calcular'):'<p>Cadastre ingredientes e produtos para começar.</p>')+
+ return '<h2>Fichas técnicas</h2><p>Informe as quantidades por lote. O preço cobre o custo do lote, as taxas e a margem alvo. Use embalagem como insumo ou despesa, sem duplicar custos.</p>'+
+ (inputs&&model.products.length?form('recipe',product(editing)+num('Rendimento (unidades)','yieldCount',r?.yieldCount||1,1,1)+num('Extras do lote (R$)','extra',r?fixed(r.extra):0,0)+num('Mão de obra (R$)','labor',fixed(r?.labor||0),0)+num('Água, gás e energia (R$)','energy',fixed(r?.energy||0),0)+num('Embalagem (R$)','packaging',fixed(r?.packaging||0),0)+num('Taxas sobre venda (%)','rate',fixed(r?.rate||0),0)+num('Margem alvo (%)','margin',r?fixed(r.margin):30,0)+inputs+`<label>Modo de preparo<textarea name="notes" maxlength="2000">${esc(r?.notes||'')}</textarea></label>`,'Salvar e calcular'):'<p>Cadastre ingredientes e produtos para começar.</p>')+
  model.recipes.map(r=>box(r.name,`<p>${r.lines.map(l=>`${esc(l.name)} • ${l.qty/100} ${l.unit} • ${money(l.cost)}`).join('<br>')}</p><p>${esc(r.notes)}</p><p>Lote ${money(r.batch)} • ${r.yieldCount} unidades • Custo unitário ${money(r.unit)}</p>
- <p>Preço sugerido <strong>${money(r.suggested)}</strong> para ${r.margin/100}% de margem</p>`+(r.price?`<p>Atual ${money(r.price)} • Lucro unitário ${money(r.price-r.unit)} • Margem ${((1-r.unit/r.price)*100).toFixed(1)}%</p>`+btn('Editar ficha','edit',r.product)+btn('Aplicar preço','price',r.product):'Produto removido'))).join('');
+ <p>Preço mínimo ${money(r.floor)} • Desconto máximo sem prejuízo ${r.price?Math.max(0,(1-r.floor/r.price)*100).toFixed(1):'—'}% • Preço sugerido <strong>${money(r.suggested)}</strong> para ${r.margin/100}% de margem</p>`+(r.price?`<p>Atual ${money(r.price)} • Resultado unitário ${money(r.price-r.unit-Math.round(r.price*(r.rate||0)/10000))} • Margem ${((1-r.unit/r.price-(r.rate||0)/10000)*100).toFixed(1)}%</p>`+btn('Editar ficha','edit',r.product)+btn('Aplicar preço','price',r.product):'Produto removido'))).join('');
 }
 function finance(){
  const rows=model.ledger.filter(i=>i.date.startsWith(month)).sort((a,b)=>b.date.localeCompare(a.date));
  const sum=sign=>rows.reduce((s,i)=>s+Math.max(0,sign*i.amount),0);
  return '<h2>Financeiro</h2><p>Inclui vendas online pagas pela data de pagamento ou criação e encomendas recebidas. Lance apenas outros movimentos. Valores brutos, sem dedução automática de taxas.</p>'+
- field('Mês','month',month,'month')+`<div class="k-grid">${box('Entradas',money(sum(1)))}${box('Saídas',money(sum(-1)))}${box('Saldo',money(sum(1)-sum(-1)))}</div>`+
+ box('A receber • encomendas',money(model.jobs.reduce((s,j)=>s+outstanding(j),0)))+field('Mês','month',month,'month')+`<div class="k-grid">${box('Entradas',money(sum(1)))}${box('Saídas',money(sum(-1)))}${box('Saldo',money(sum(1)-sum(-1)))}</div>`+
  form('entry',choose('Movimento','kind',[['out','Despesa'],['in','Receita']])+field('Descrição','name')+num('Valor (R$)','amount')+field('Data','date',today(),'date'),'Registrar movimento')+
  (rows.map(i=>`<div class="k-row"><span>${br(i.date)} • ${esc(i.name)}</span><strong>${money(i.amount)}</strong>${i.id&&!i.reversal&&!i.reversed?btn('Estornar','reverse',i.id):''}</div>`).join('')||empty);
 }
-const pages={'Agenda':agenda,'Ingredientes':ingredients,'Fichas e preços':recipes,'Financeiro':finance};
+const pairs=rows=>rows.map(i=>[i.id,i.name]);
+const select=(title,key,rows)=>choose(title,key,pairs(rows));
+const fold=(title,html)=>`<details class="op-fold"><summary>${esc(title)}</summary>${html}</details>`;
+const qty=(n,u)=>`${(n/100).toLocaleString('pt-BR',{maximumFractionDigits:2})} ${esc(u)}`;
+const check=(title,key,on=false)=>`<label class="op-check"><input type="checkbox" name="${key}" ${on?'checked':''}>${title}</label>`;
+const hidden=id=>`<input type="hidden" name="id" value="${esc(id)}">`;
+const by=(rows,id)=>rows.find(i=>i.id===id);
+const unpriced=j=>!j.received&&j.status!=='Cancelada';
+const outstanding=j=>unpriced(j)?j.total-(j.deposit||0):0;
+function stock(){
+ const items=model.inventory;
+ const batches=model.lots.filter(l=>l.left);
+ const purchase=items.length&&model.vendors.length?form('purchase',
+ select('Ingrediente ou embalagem','item',items)+select('Fornecedor','vendor',model.vendors)+
+ field('Lote','code')+field('Validade','expires','','date')+num('Quantidade','qty')+
+ choose('Unidade da compra','unit',['g','kg','ml','L','un'].map(v=>[v,v]))+num('Total da compra (R$)','price')+
+ check('Registrar saída no caixa hoje','paid',true),'Dar entrada no lote'):'<p>Cadastre um insumo em Ingredientes e um fornecedor em Fornecedores.</p>';
+ return '<h2>Estoque e compras</h2><p>Os pedidos com ficha reservam lotes válidos em ordem de produção. A baixa acontece ao iniciar a produção. Entradas atualizam o custo da ficha.</p>'+
+ fold('+ Entrada de compra',purchase)+
+ (items.length?fold('Estoque mínimo',form('minimum',select('Insumo','item',items)+num('Mínimo em g, ml ou un','minimum',0,0),'Definir mínimo')):'')+
+ (batches.length?fold('Registrar perda',form('loss',choose('Lote','lot',batches.map(l=>[l.id,by(items,l.item).name+' • '+l.code+' • '+qty(l.left,by(items,l.item).unit)]))+num('Quantidade na unidade base','qty')+field('Motivo','reason'),'Baixar perda')):'')+
+ box('Lista de compras',items.filter(i=>i.buy).map(i=>`<p>${esc(i.name)} <strong>${qty(i.buy,i.unit)}</strong> • falta para produção ${qty(i.missing,i.unit)}</p>`).join('')||'<p>Nenhuma falta prevista.</p>')+
+ '<div class="op-grid">'+items.map(i=>box(i.name,`<strong>${qty(i.available,i.unit)} livres</strong><p>Em estoque ${qty(i.onHand,i.unit)} • Reservado ${qty(i.reserved,i.unit)} • Mínimo ${qty(i.minimum||0,i.unit)}</p>`+
+ batches.filter(l=>l.item===i.id).sort((a,b)=>a.expires.localeCompare(b.expires)).map(l=>`<p>${esc(l.code)} • ${qty(l.left,i.unit)} • ${l.expires<today()?'Vencido':'Validade'} ${br(l.expires)}</p>`).join(''))).join('')+'</div>'+
+ fold('Histórico de perdas',model.losses.slice().reverse().map(l=>`<p>${br(l.date)} • ${esc(l.name)} • ${qty(l.qty,l.unit)} • ${esc(l.reason)} • ${money(l.value)}</p>`).join('')||empty);
+}
+const contactForm=key=>form(key,field('Nome','name')+field('Contato','contact'),'Cadastrar');
+function vendors(){
+ return '<h2>Fornecedores</h2>'+contactForm('vendor')+
+ model.vendors.map(v=>box(v.name,`<p>${esc(v.contact)}</p>`)).join('')+
+ '<h3>Comparar compras por unidade</h3>'+model.ingredients.map(i=>{
+ const lots=model.lots.filter(l=>l.item===i.id).sort((a,b)=>a.price/a.qty-b.price/b.qty);
+ return lots.length?box(i.name,lots.map(l=>`<p>${esc(by(model.vendors,l.vendor).name)} • ${br(l.date)} • ${money(l.price)} por ${qty(l.qty,i.unit)} • R$ ${(l.price/l.qty).toFixed(4).replace('.',',')}/${esc(i.unit)}</p>`).join('')):'';
+ }).join('');
+}
+function delivery(){
+ const routes=model.jobs.filter(j=>j.mode==='delivery'&&!['Cancelada','Entregue'].includes(j.status)).sort((a,b)=>(a.due+a.time).localeCompare(b.due+b.time));
+ return '<h2>Entregas programadas</h2>'+fold('Regiões e frete',form('zone',field('Bairro ou região','name')+num('Frete em R$','fee',0,0),'Salvar região')+model.zones.map(z=>`<p>${esc(z.name)} • ${money(z.fee)}</p>`).join(''))+
+ fold('Entregadores',contactForm('driver')+model.drivers.map(d=>`<p>${esc(d.name)} • ${esc(d.contact)}</p>`).join(''))+
+ fold('Capacidade • zero significa sem limite',form('limits',num('Unidades por dia de produção','capacity',model.capacity||0,0,1)+num('Entregas por hora','slotLimit',model.slotLimit||0,0,1),'Salvar limites'))+
+ (routes.map(j=>box(`${br(j.due)} às ${j.time} • ${j.customer}`,`<p>${esc(j.address)} • ${esc(j.zone)} • ${money(j.freight)}<br>${esc(j.contact)} • ${esc(j.status)} • ${esc(j.driver||'Sem entregador')}</p>`+
+ (j.attempts||[]).map(a=>`<p>${esc(new Date(a.at).toLocaleString('pt-BR'))} • ${esc(a.note)}</p>`).join('')+
+ (j.status==='Em rota'?form('attempt',hidden(j.id)+field('Recebedor ou motivo da tentativa','note')+check('Entrega concluída','success'),'Registrar tentativa'):
+ (model.drivers.length?form('assign',hidden(j.id)+select('Entregador','driver',model.drivers),'Atribuir'):'<p>Cadastre um entregador.</p>')+
+ (j.status==='Pronta'&&j.driver?btn('Iniciar rota','dispatch',j.id):'')))).join('')||empty);
+}
+function production(){
+ const open=model.jobs.filter(j=>!['Cancelada','Entregue'].includes(j.status)).sort((a,b)=>a.production.localeCompare(b.production));
+ const needed=new Map();
+ for(const j of open)for(const l of j.plan||[])needed.set(l.id,(needed.get(l.id)||0)+l.qty);
+ return '<h2>Ordens de produção</h2>'+box('Separar para as próximas receitas',[...needed].map(([id,n])=>{const i=by(model.ingredients,id);return `<p>${esc(i.name)} • ${qty(n,i.unit)}</p>`}).join('')||empty)+
+ (open.map(j=>box(`${br(j.production)} • ${j.qty} × ${j.product}`,`<p>${esc(j.customer)} • ${esc(j.status)} • ${esc(j.notes)}</p>`+
+ (!j.materials?'<p>Pedido manual sem ficha vinculada. Atualize a etapa pela Agenda.</p>':
+ `<p>${esc(j.instructions)}</p>`+(j.plan||j.materials).map(l=>`<p>${esc(l.name)} • ${qty(l.qty,l.unit)} ${l.missing?' • Faltam '+qty(l.missing,l.unit):''}</p>`).join('')+
+ (j.status==='Agendada'?btn('Iniciar e baixar insumos','start',j.id):'')+
+ (j.status==='Em produção'?form('checklist',hidden(j.id)+check('Produção conferida','checked',j.checked)+check('Embalagem conferida','packed',j.packed)+field('Validade','expires',j.expires||j.due,'date')+field('Conservação','storage',j.storage),'Salvar checklist')+(j.packed&&j.checked?btn('Marcar pronta','ready',j.id):''):'')+
+ (j.packed&&j.checked?btn('Imprimir etiqueta','print',j.id):'')))).join('')||empty);
+}
+function customers(){
+ const people=new Map();
+ for(const j of model.jobs){if(j.contact==='—')continue;if(!people.has(j.contact))people.set(j.contact,[]);people.get(j.contact).push(j);}
+ return '<h2>Clientes de encomendas</h2>'+([...people].map(([contact,jobs])=>box(jobs.at(-1).customer,`<p>${esc(contact)} • Em aberto ${money(jobs.reduce((s,j)=>s+outstanding(j),0))}</p>`+jobs.slice().reverse().map(j=>`<p>${br(j.due)} • ${esc(j.product)} × ${j.qty} • ${money(j.total)} • ${esc(j.status)} • ${esc(j.channel||'Manual')}</p>`).join(''))).join('')||empty);
+}
+function labelPrint(j){
+ const sheet=document.createElement('section');sheet.id='op-print';
+ sheet.innerHTML=`<h2>${esc(j.product)}</h2><p>Lote ${esc(j.id.slice(0,8))} • Fabricação ${br(j.started)} • Validade ${br(j.expires)}</p><p>Ingredientes e insumos: ${j.materials.map(l=>esc(l.name)).join(', ')}</p><p>Alérgenos: ${esc(j.allergens||'Verificar no cadastro')}</p><p>${esc(j.storage)}</p>`;
+ document.body.append(sheet);window.print();sheet.remove();
+}
+function counter(){
+ const available=model.products.filter(p=>p.active&&p.stock>0);
+ return '<h2>Pronta entrega</h2><p>Registre somente vendas já recebidas. A venda baixa o estoque de produtos prontos e entra no caixa uma vez. Não gera nova produção nem cobrança.</p>'+
+ (available.length?form('counter',choose('Produto','product',available.map(p=>[p.id,p.name+' • '+money(p.price)+' • estoque '+p.stock]))+
+ num('Quantidade','qty',1,1,1)+choose('Recebido por','method',['Pix','Cartão','Dinheiro'].map(x=>[x,x]))+
+ '<label>Cliente (opcional)<input name="customer"></label><label>Contato (opcional)<input name="contact"></label>','Registrar venda paga'):'<p>Sem estoque disponível para pronta entrega.</p>')+
+ model.jobs.filter(j=>j.channel==='PDV').slice().reverse().map(j=>box(j.product,`<p>${br(j.completed)} • ${j.qty} un. • ${money(j.total)} • ${esc(j.method)}</p>`)).join('');
+}
+function quotes(){
+ return '<h2>Orçamentos para retirada</h2><p>O cliente recebe um link privado para aprovar e acompanhar o pedido. A aprovação valida a capacidade e inclui a encomenda na agenda. Apenas a descrição abaixo será compartilhada.</p>'+
+ form('quote',field('Cliente','customer')+field('Contato','contact')+product()+
+ num('Unidades para a produção','qty',1,1,1)+choose('Preço por','basis',['kg','fatia','convidado','unidade'].map(x=>[x,x]))+
+ num('Quantidade para cobrança','count',1)+num('R$ por medida','unitPrice')+num('Adicional ou urgência (R$)','surcharge',0,0)+
+ field('Válido até','valid',today(),'date')+field('Produção','production',today(),'date')+field('Retirada','due',today(),'date')+
+ '<label>Detalhes públicos: sabor, tamanho, recheio, cobertura<textarea name="description" maxlength="500" required></textarea></label>','Gerar proposta')+
+ model.quotes.slice().reverse().map(q=>box(`${q.customer} • ${q.product}`,`<p>${esc(q.description)}<br>${q.count/100} × ${money(q.unit)}/${esc(q.basis)} + ${money(q.extra)} • <strong>${money(q.total)}</strong><br>${esc(q.status)} • Válido até ${br(q.valid)}</p>`+
+ (q.status==='Retirada'?'':btn('Copiar link privado','link',q.token))+
+ (q.status==='Proposta'?btn('Retirar proposta','withdrawQuote',q.id):''))).join('');
+}
+
+const pages={'Agenda':agenda,'Orçamentos':quotes,'PDV':counter,'Produção':production,'Estoque':stock,'Fornecedores':vendors,'Delivery':delivery,'Clientes':customers,'Ingredientes':ingredients,'Fichas e preços':recipes,'Financeiro':finance};
 function render(){
  host.innerHTML=`<div class="k-row">${Object.keys(pages).map(p=>p===page?`<strong>${p}</strong>`:btn(p,'page',p)).join('')}${btn('Atualizar','reload')}</div>`+pages[page]();
 }
@@ -146,7 +234,7 @@ async function load(body){
  try{
   model=await api(endpoint,body?{method:'POST',body:JSON.stringify({...body,version:model.version})}:{});
 
-  if(body?.action==='price')await dashboard();
+  if(['price','counter'].includes(body?.action))await dashboard();
   editing='';render();
   if(body)toast('Alterações salvas.');
  }catch(e){toast(e.message);if(body?.action==='status')render();}
@@ -157,19 +245,32 @@ host.onchange=e=>{
  const t=e.target;
  if(t.name==='day'){day=t.value;render();}
  if(t.name==='month'){month=t.value;render();}
- if(t.dataset.job)load({action:'status',id:t.dataset.job,status:t.value});
+ if(t.dataset.job){
+   if(['Em produção','Cancelada'].includes(t.value)&&!confirm('Alterar etapa? A produção consome os lotes reservados. O cancelamento após a baixa registra perda.'))return render();
+   load({action:'status',id:t.dataset.job,status:t.value});
+ }
  if(t.name==='product'&&page==='Fichas e preços'){editing=t.value;render();}
 };
 host.onclick=e=>{
  const t=e.target.closest('[data-op]');if(!t||busy)return;
  const {op,id}=t.dataset;
+ if(op==='link'){
+   navigator.clipboard.writeText(location.origin+'/#pedido='+id).then(()=>toast('Link privado copiado. Envie apenas ao cliente.')).catch(()=>prompt('Copie o link privado',location.origin+'/#pedido='+id));return;
+ }
+ if(op==='withdrawQuote'){if(confirm('Retirar a proposta?'))load({action:op,id});return;}
+ if(op==='print')return labelPrint(by(model.jobs,id));
+ if(op==='refund'){if(confirm('O sinal foi devolvido? Remover o recebimento do caixa?'))load({action:'payment',id,date:null});return;}
+ if(['start','ready','dispatch'].includes(op)){
+   if(op==='start'&&!confirm('Confirmar consumo dos lotes reservados?'))return;
+   return load({action:'status',id,status:{start:'Em produção',ready:'Pronta',dispatch:'Em rota'}[op]});
+ }
  if(op==='reload')return load();
  if(op==='page'){page=id;editing='';}
  if(op==='edit')editing=id;
  if(op==='all')day='';
  if(op==='payment'){
   const j=model.jobs.find(j=>j.id===id);
-  if(confirm(j.received?'Remover este recebimento do financeiro?':'Confirmar recebimento integral de '+money(j.total)+' hoje?'))load({action:op,id,date:j.received?null:today()});
+  if(confirm(j.received?'Remover este recebimento do financeiro?':'Confirmar recebimento de '+money(outstanding(j))+' hoje?'))load({action:op,id,date:j.received?null:today()});
   return;
  }
  if(op==='price'){
@@ -184,6 +285,17 @@ host.onsubmit=e=>{
  e.preventDefault();
  const action=e.target.dataset.action,f=Object.fromEntries(new FormData(e.target));
  const b={action,...f};
+ for(const key of ['deposit','labor','energy','packaging','rate','minimum','fee'])if(key in f)b[key]=amount(f[key]);
+ if(action==='counter'){
+   b.qty=+f.qty;b.price=by(model.products,f.product).price;
+   if(!confirm('Confirmar recebimento de '+money(b.qty*b.price)+' e baixar o estoque?'))return;
+ }
+ if(action==='quote'){b.qty=+f.qty;b.count=amount(f.count);b.surcharge=amount(f.surcharge);b.unitPrice=amount(f.unitPrice);}
+ if(action==='purchase'){b.qty=amount(f.qty);b.price=amount(f.price);b.paid=!!f.paid;}
+ if(action==='loss')b.qty=amount(f.qty);
+ if(action==='limits'){b.capacity=+f.capacity;b.slotLimit=+f.slotLimit;}
+ if(action==='checklist'){b.checked=!!f.checked;b.packed=!!f.packed;}
+ if(action==='attempt')b.success=!!f.success;
  if(action==='ingredient')Object.assign(b,{id:editing,price:amount(f.price),qty:amount(f.qty)});
  if(action==='recipe'){
   if(model.recipes.some(r=>r.product===f.product)&&!confirm('Substituir a ficha deste produto?'))return;
@@ -227,9 +339,13 @@ async function showInsights(period=''){
       ${list('Mais vendidos',d.ranking.map(([name,n])=>row(name,n+' un.')).join(''),'Sem vendas no mês.')}
       ${list('Canais de venda',d.channels.map(c=>row(c.name,money(c.amount))).join(''))}
       </div>
+      <div class="ins-panels">
+      ${list('Resultado por produto • encomendas entregues e pagas',d.margins.map(([n,v])=>row(n,money(v))).join(''),'Sem entregas com custo registrado.')}
+      ${list('Indicadores do mês',row('Perdas registradas',money(d.waste))+row('Recompra em encomendas',d.repeat==null?'Sem dados':d.repeat+'%'))}
+      </div>
       <h2>Operação agora</h2>
       <div class="ins-panels">
-      ${list('Pedidos e encomendas',row('Aguardando pagamento',d.pending)+d.stages.map(s=>row(s.name,s.count)).join('')+row('Para hoje',d.due)+row('Em atraso',d.late))}
+      ${list('Pedidos e encomendas',row('Aguardando pagamento',d.pending)+d.stages.map(s=>row(s.name,s.count)).join('')+row('Para hoje',d.due)+row('Em atraso',d.late)+row('Entregas agendadas',d.scheduled)+row('Insumos para comprar',d.low))}
       ${list('Próximas produções e atrasos',d.calendar.map(c=>row(c.date.split('-').reverse().join('/'),c.units+' un. • '+c.count+' enc.')).join(''),'Sem produção em aberto.')}
       ${list('Revisar preços',row('Ativos sem ficha',d.noRecipe)+d.losses.map(r=>row(r.name,'−'+money(r.loss)+'/un.')).join('')+(d.losses.length?'':row('Abaixo do custo','Nenhum')))}
       </div>
