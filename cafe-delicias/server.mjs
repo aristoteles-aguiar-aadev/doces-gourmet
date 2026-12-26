@@ -1,3 +1,5 @@
+import {insights,recordEvent} from './lib/insights.mjs';
+import {overview,change} from './lib/kitchen.mjs';
 import http from 'node:http';
 import {readFile,writeFile,mkdir,readdir,unlink} from 'node:fs/promises';
 import {join,dirname,extname} from 'node:path';
@@ -273,6 +275,8 @@ export async function createApp(options={}) {
       const admin=Boolean(session&&session.expires>now&&
         (!session.username||extraAdmins.get(session.username)?.sessionVersion===session.version));
       if(path.startsWith('/api/admin/')&&!admin)throw new ShopError('Entre no painel para continuar.',401);
+      const viewer=Boolean(admin&&session.username&&options.viewers?.includes(session.username));
+      if(viewer&&path.startsWith('/api/admin/')&&path!=='/api/admin/insights')throw new ShopError('Acesso restrito à visão geral.',403);
       if(path.startsWith('/api/')&&!['GET','HEAD'].includes(req.method)&&!webhook) {
         // Vercel routes each registered alias to this project. Compare against
         // the actual request host, rather than the canonical payment-return URL.
@@ -282,7 +286,7 @@ export async function createApp(options={}) {
         const expected=serverless?new URL(`https://${host}`).origin:config.baseUrl?new URL(config.baseUrl).origin:`http://${host}`;
         if(req.headers['x-shop-request']!=='1'||(req.headers.origin&&req.headers.origin!==expected))throw new ShopError('Solicitação não autorizada.',403);
       }
-      if(path==='/api/session'&&req.method==='GET')return json({authenticated:admin,paymentsReady:ready()||transparentReady(),hosted:serverless});
+      if(path==='/api/session'&&req.method==='GET')return json({authenticated:admin,viewer,paymentsReady:ready()||transparentReady(),hosted:serverless});
       if(path==='/api/login'&&req.method==='POST'){
         const addressHash=createHash('sha256').update(client||'unknown').digest('hex');
         const allowed=await store.update(s=>{s.loginAttempts??={};for(const [key,a] of Object.entries(s.loginAttempts))if(now-a.time>900000)delete s.loginAttempts[key];const a=s.loginAttempts[addressHash]??={time:now,count:0};return ++a.count<=8;});
@@ -304,6 +308,23 @@ export async function createApp(options={}) {
         const s=await store.read();return json({products:s.products.filter(p=>p.active),settings:s.settings,categories,
           paymentsReady:ready()||transparentReady(),paymentPublicKey:transparentReady()?config.transparentPublicKey:null,
           ordersCheckout:transparentReady()&&process.env.MP_ORDERS_CHECKOUT==='true'});
+      }
+      if(path==='/api/admin/insights'&&req.method==='GET'){
+        const state=await store.read();
+        const period=new URL(req.url,'http://localhost').searchParams.get('month');
+        return json({...insights(state,period),company:options.company||'Dois Amores Doceria',
+          events:viewer?[]:(state.managementEvents||[]).slice(-10).reverse()});
+      }
+      if(path==='/api/admin/kitchen'){
+        if(req.method==='GET')return json(overview(await store.read()));
+        if(req.method==='POST'){
+          const input=await body(req,40000);
+          return json(await store.update(state=>{
+            const result=change(state,input);
+            recordEvent(state,session.username||adminUsername,input.action);
+            return result;
+          }));
+        }
       }
       if(path==='/api/admin/products'){
         if(req.method==='GET')return json({products:(await store.read()).products,categories});
