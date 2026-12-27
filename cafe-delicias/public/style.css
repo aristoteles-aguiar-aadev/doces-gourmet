@@ -134,3 +134,30 @@
 @media print{body:has(#op-print)>:not(#op-print){display:none!important}#op-print{display:block;color:black;max-width:90mm;font:12pt sans-serif}}
 
 .order-tracker{padding:28px;max-width:min(90vw,480px);margin:auto;overflow-wrap:anywhere}.order-tracker p{margin:16px 0}.order-tracker .button{margin:10px 6px 0 0}
+
+/* Navegação do painel */
+body:has(#side-nav[open]){overflow:hidden}
+.admin-header .container:has(#nav-toggle:not([hidden])){justify-content:flex-start;gap:14px}
+.admin-header-actions{margin-left:auto;white-space:nowrap}
+#nav-toggle,#nav-close{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:14px;color:var(--rose-dark);background:var(--pink)}
+#nav-toggle svg,#side-nav svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#side-nav{position:fixed;inset:0 auto 0 0;margin:0;padding:0;width:min(320px,89vw);height:100vh;height:100dvh;max-height:none;max-width:none;border:0;border-radius:0 22px 22px 0;background:var(--paper);color:var(--chocolate);box-shadow:10px 0 50px #40232224;overflow:hidden}
+#side-nav[open]{display:flex;flex-direction:column}
+#side-nav::backdrop{background:#341f255c;backdrop-filter:blur(3px)}
+.nav-brand{display:flex;align-items:center;justify-content:space-between;padding:18px 20px;border-bottom:1px solid var(--line);font:600 25px 'Playfair Display',serif;color:var(--rose-dark)}
+#side-nav nav{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:14px}
+#side-nav nav button,#side-nav summary,#side-nav #logout{display:flex;align-items:center;text-align:left;gap:13px;width:100%;min-height:44px;padding:10px 14px;border:0;border-radius:12px;cursor:pointer;font:600 15px 'DM Sans',sans-serif;color:inherit;background:transparent}
+#side-nav summary{list-style:none}
+#side-nav summary::-webkit-details-marker{display:none}
+#side-nav summary svg:last-child{margin-left:auto;width:17px}
+#nav-group[open] summary svg:last-child{transform:rotate(180deg)}
+#nav-group[open] summary{color:var(--rose-dark)}
+#side-nav details button{padding-left:32px;font-size:14px;font-weight:500}
+#side-nav details button svg{width:18px;height:18px}
+#side-nav nav button:hover,#side-nav summary:hover,#side-nav #logout:hover{background:var(--pink)}
+#side-nav nav button[aria-current=page]{background:var(--rose-dark);color:white;font-weight:700}
+#side-nav #logout{border-radius:0;border-top:1px solid var(--line);padding:17px 28px max(17px,env(safe-area-inset-bottom));color:var(--rose-dark)}
+#nav-title:focus{outline:none}
+.op-refresh{text-align:right}
+@media(max-width:520px){.admin-header .container:has(#nav-toggle:not([hidden])){gap:8px}.admin-header .wordmark{min-width:0;max-width:40vw}.admin-header .wordmark img{max-width:100%;height:auto}.admin-header-actions{gap:0}}
+@media(prefers-reduced-motion:no-preference){#side-nav[open]{animation:slide-nav .18s ease-out}@keyframes slide-nav{from{transform:translateX(-100%)}to{transform:none}}}

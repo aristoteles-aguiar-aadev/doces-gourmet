@@ -4,17 +4,29 @@ const statuses={creating:'Preparando checkout',pending:'Aguardando pagamento',pa
 function toast(message){$('#toast').textContent=message;$('#toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('#toast').hidden=true,4000);}
 function error(id,e){$(id).textContent=e.message;$(id).hidden=false;}
 async function api(path,options={}){const response=await fetch(path,{...options,headers:{'Content-Type':'application/json','X-Shop-Request':'1',...options.headers}});const data=await response.json();if(!response.ok){if(response.status===401&&path!=='/api/login')loginView();throw new Error(data.error||'Não foi possível salvar.');}return data;}
-function loginView(){reportRequest++;$('#tab-insights').replaceChildren();$('#tab-kitchen').replaceChildren();$('#login-panel').hidden=false;$('#dashboard').hidden=true;$('#logout').hidden=true;}
+const sideNav=$('#side-nav'),navToggle=$('#nav-toggle');
+navToggle.onclick=()=>{
+  sideNav.showModal();
+  navToggle.setAttribute('aria-expanded','true');
+  sideNav.querySelector('[aria-current="page"]')?.scrollIntoView({block:'nearest'});
+};
+$('#nav-close').onclick=()=>sideNav.close();
+sideNav.onclose=()=>navToggle.setAttribute('aria-expanded','false');
+sideNav.addEventListener('click',e=>{
+  if(e.target===sideNav&&e.clientX>=sideNav.getBoundingClientRect().right)sideNav.close();
+});
+function loginView(){sideNav.close();navToggle.hidden=true;reportRequest++;$('#tab-insights').replaceChildren();$('#tab-kitchen').replaceChildren();$('#login-panel').hidden=false;$('#dashboard').hidden=true;$('#logout').hidden=true;}
 async function dashboard(){
   const {viewer}=await api('/api/session');
+  $('#nav-group').hidden=viewer;
   const entering=$('#dashboard').hidden;
   $$('[data-tab]').forEach(t=>t.hidden=viewer&&t.dataset.tab!=='insights');
   if(viewer){
-    $('#login-panel').hidden=true;$('#dashboard').hidden=false;$('#logout').hidden=false;
+    $('#login-panel').hidden=true;$('#dashboard').hidden=false;$('#logout').hidden=false;navToggle.hidden=false;
     $('#admin-notice').hidden=true;$('[data-tab="insights"]').click();return;
   }
   if(entering)$('[data-tab="insights"]').click();
-  const [catalog,config]=await Promise.all([api('/api/admin/products'),api('/api/admin/settings')]);products=catalog.products;categories=catalog.categories;settings=config.settings;paymentsReady=config.paymentsReady;$('#login-panel').hidden=true;$('#dashboard').hidden=false;$('#logout').hidden=false;renderProducts();renderSettings();}
+  const [catalog,config]=await Promise.all([api('/api/admin/products'),api('/api/admin/settings')]);products=catalog.products;categories=catalog.categories;settings=config.settings;paymentsReady=config.paymentsReady;$('#login-panel').hidden=true;$('#dashboard').hidden=false;$('#logout').hidden=false;navToggle.hidden=false;renderProducts();renderSettings();}
 function renderProducts(){
   $('#products-count').textContent=`${products.length} ${products.length===1?'delícia cadastrada':'delícias cadastradas'} · ${products.filter(p=>p.active).length} no cardápio`;
   $('#admin-notice').hidden=!settings.catalogExample&&paymentsReady;
@@ -25,7 +37,7 @@ function renderProducts(){
 function renderSettings(){const form=$('#settings-form');for(const [key,value] of Object.entries(settings)){const field=form.elements[key];if(!field)continue;if(field.type==='checkbox')field.checked=value;else field.value=key==='deliveryFee'?(value/100).toFixed(2):value;}$('#gateway-status').textContent=paymentsReady?'As variáveis de pagamento estão configuradas. Antes de vender, valide uma compra de teste e o recebimento das notificações no seu ambiente.':'Pagamentos ainda não ativados. Os três valores do provedor devem ser configurados no servidor para habilitar as cobranças.';}
 function editProduct(id){const p=products.find(p=>p.id===id),form=$('#product-form');form.reset();form.elements.category.innerHTML=categories.map(c=>`<option>${esc(c)}</option>`).join('');form.elements.id.value=p?.id||'';form.elements.image.value=p?.image||'/marca.jpeg';if(p)for(const [key,value] of Object.entries(p)){const f=form.elements[key];if(!f)continue;if(f.type==='checkbox')f.checked=value;else f.value=key==='price'?(value/100).toFixed(2):value;}$('#photo-preview').src=p?.image||'/marca.jpeg';$('#editor-title').textContent=p?'Editar uma delícia':'Uma nova delícia';$('#delete-product').hidden=!p;$('#product-error').hidden=true;$('#photo-file').value='';$('#editor').showModal();}
 $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;$('#login-error').hidden=true;try{await api('/api/login',{method:'POST',body:JSON.stringify({username:e.target.elements.username.value,password:e.target.elements.password.value})});e.target.reset();await dashboard();}catch(e){error('#login-error',e);}finally{button.disabled=false;}});
-$('#logout').onclick=async()=>{try{await api('/api/logout',{method:'POST',body:'{}'});location.reload();}catch(e){toast(e.message);}};
+$('#logout').onclick=async()=>{sideNav.close();try{await api('/api/logout',{method:'POST',body:'{}'});location.reload();}catch(e){toast(e.message);}};
 $('#new-product').onclick=()=>editProduct();
 $('#photo-file').addEventListener('change',async e=>{
   const file=e.target.files[0];if(!file)return;
@@ -79,7 +91,11 @@ $('#refresh-orders').onclick=()=>orders().catch(e=>toast(e.message));
 document.addEventListener('click',async e=>{
   const close=e.target.closest('[data-close]');if(close){$('#'+close.dataset.close).close();return;}
   const edit=e.target.closest('[data-edit]');if(edit){editProduct(edit.dataset.edit);return;}
-  const tab=e.target.closest('[data-tab]');if(tab){$$('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b===tab)));['insights','products','orders','settings','kitchen'].forEach(name=>$('#tab-'+name).hidden=name!==tab.dataset.tab);if(tab.dataset.tab==='insights')showInsights();if(tab.dataset.tab==='orders')orders().catch(e=>toast(e.message));return;}
+  const tab=e.target.closest('[data-tab]');if(tab){if(tab.hidden)return;
+    $$('[data-tab]').forEach(b=>b.removeAttribute('aria-current'));
+    tab.setAttribute('aria-current','page');
+    $('#nav-title').textContent=tab.textContent.trim();
+    if(sideNav.open){sideNav.close();$('#nav-title').focus();window.scrollTo(0,0);}['insights','products','orders','settings','kitchen'].forEach(name=>$('#tab-'+name).hidden=name!==tab.dataset.tab);if(tab.dataset.tab==='insights')showInsights();if(tab.dataset.tab==='orders')orders().catch(e=>toast(e.message));return;}
   const sync=e.target.closest('[data-sync]');if(sync){sync.disabled=true;try{await api(`/api/admin/orders/${sync.dataset.sync}/sync`,{method:'POST',body:'{}'});await orders();toast('Status consultado no Mercado Pago.');}catch(e){toast(e.message);sync.disabled=false;}}
 });
 $('#photo-preview').onerror=()=>{$('#photo-preview').src='/marca.jpeg';};
@@ -226,7 +242,7 @@ function quotes(){
 
 const pages={'Agenda':agenda,'Orçamentos':quotes,'PDV':counter,'Produção':production,'Estoque':stock,'Fornecedores':vendors,'Delivery':delivery,'Clientes':customers,'Ingredientes':ingredients,'Fichas e preços':recipes,'Financeiro':finance};
 function render(){
- host.innerHTML=`<div class="k-row">${Object.keys(pages).map(p=>p===page?`<strong>${p}</strong>`:btn(p,'page',p)).join('')}${btn('Atualizar','reload')}</div>`+pages[page]();
+ host.innerHTML='<div class="op-refresh">'+btn('Atualizar','reload')+'</div>'+pages[page]();
 }
 async function load(body){
  if(busy)return;
@@ -240,7 +256,11 @@ async function load(body){
  }catch(e){toast(e.message);if(body?.action==='status')render();}
  finally{busy=false;}
 }
-$('[data-tab="kitchen"]').addEventListener('click',()=>{month=today().slice(0,7);host.textContent='Carregando…';load();});
+$$('[data-section]').forEach(link=>link.addEventListener('click',()=>{
+ if(link.hidden)return;
+ page=link.dataset.section;editing='';day='';month=today().slice(0,7);
+ host.textContent='Carregando…';load();
+}));
 host.onchange=e=>{
  const t=e.target;
  if(t.name==='day'){day=t.value;render();}
@@ -265,7 +285,7 @@ host.onclick=e=>{
    return load({action:'status',id,status:{start:'Em produção',ready:'Pronta',dispatch:'Em rota'}[op]});
  }
  if(op==='reload')return load();
- if(op==='page'){page=id;editing='';}
+
  if(op==='edit')editing=id;
  if(op==='all')day='';
  if(op==='payment'){
