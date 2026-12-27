@@ -1,6 +1,7 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],money=n=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let products=[],categories=[],settings={},paymentsReady=false,timer;
-const statuses={creating:'Preparando checkout',pending:'Aguardando pagamento',paid:'Pago',rejected:'Não aprovado',cancelled:'Cancelado',refunded:'Reembolsado',charged_back:'Contestado',in_mediation:'Em análise'};
+const paymentNames={pix:'PIX',cash:'Dinheiro',credit:'Crédito',debit:'Débito',boleto:'Boleto'};
+const statuses={delivery_pending:'Aguardando pagamento na entrega',creating:'Preparando checkout',pending:'Aguardando pagamento',paid:'Pago',rejected:'Não aprovado',cancelled:'Cancelado',refunded:'Reembolsado',charged_back:'Contestado',in_mediation:'Em análise'};
 function toast(message){$('#toast').textContent=message;$('#toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('#toast').hidden=true,4000);}
 function error(id,e){$(id).textContent=e.message;$(id).hidden=false;}
 async function api(path,options={}){const response=await fetch(path,{...options,headers:{'Content-Type':'application/json','X-Shop-Request':'1',...options.headers}});const data=await response.json();if(!response.ok){if(response.status===401&&path!=='/api/login')loginView();throw new Error(data.error||'Não foi possível salvar.');}return data;}
@@ -52,7 +53,9 @@ $('#confirm-delete-button').onclick=async()=>{const button=$('#confirm-delete-bu
 $('#settings-form').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,button=f.querySelector('button[type=submit]');button.disabled=true;$('#settings-error').hidden=true;try{const b=Object.fromEntries(new FormData(f));b.deliveryFee=Math.round(Number(b.deliveryFee)*100);b.deliveryEnabled=f.elements.deliveryEnabled.checked;b.catalogExample=f.elements.catalogExample.checked;await api('/api/admin/settings',{method:'PUT',body:JSON.stringify(b)});await dashboard();toast('Informações da loja salvas.');}catch(e){error('#settings-error',e);}finally{button.disabled=false;}});
 function orderCard(order){
   const code=esc(order.id.slice(0,8).toUpperCase());
-  const method=({pix:'PIX',boleto:'Boleto',credit:'Crédito',debit:'Débito'})[order.method];
+  const method=paymentNames[order.method];
+  const instruction=order.cashTendered?'Receber '+money(order.cashTendered)+' • Troco '+money(order.changeDue):
+    ['credit','debit'].includes(order.method)?'Levar maquininha':order.method==='cash'?'Sem troco':'Conferir o crédito do PIX antes de confirmar';
   const rows=order.items.map(item=>`<tr>
     <td><strong>${esc(item.name)}</strong>${item.description?`<small>${esc(item.description)}</small>`:''}</td>
     <td>${esc(item.quantity)}</td><td>${money(item.price)}</td><td>${money(item.price*item.quantity)}</td>
@@ -70,12 +73,16 @@ function orderCard(order){
       </table>
     </div>
     <p>Subtotal ${money(order.subtotal)} · Frete ${money(order.deliveryFee)} · <strong>Total ${money(order.total)}</strong></p>
+    ${order.payOnDelivery?'<p><strong>Pagamento na entrega</strong> • '+esc(instruction)+'</p>':''}
     <p>${esc(method)} · ${order.fulfillment==='delivery'?'Entrega':'Retirada'}
       ${order.customer.address?`<br>${esc(order.customer.address)}`:''}
       ${order.customer.notes?`<br>Observações: ${esc(order.customer.notes)}`:''}</p>
     <div class="order-actions">
       <a class="button secondary" href="/api/admin/orders/${encodeURIComponent(order.id)}/receipt" target="_blank" rel="noopener" aria-label="Abrir via térmica do pedido ${code}">Via térmica ↗</a>
-      <button class="button secondary" data-sync="${esc(order.id)}">Consultar pagamento</button>
+      ${order.payOnDelivery?(order.status==='delivery_pending'?`
+        <button class="button primary" data-settle="${esc(order.id)}" data-value="paid">Confirmar recebimento de ${money(order.total)}</button>
+        <button class="button secondary" data-settle="${esc(order.id)}" data-value="cancelled">Cancelar pedido</button>`:''):
+        `<button class="button secondary" data-sync="${esc(order.id)}">Consultar pagamento</button>`}
     </div>
   </article>`;
 }
@@ -96,6 +103,20 @@ document.addEventListener('click',async e=>{
     tab.setAttribute('aria-current','page');
     $('#nav-title').textContent=tab.textContent.trim();
     if(sideNav.open){sideNav.close();$('#nav-title').focus();window.scrollTo(0,0);}['insights','products','orders','settings','kitchen'].forEach(name=>$('#tab-'+name).hidden=name!==tab.dataset.tab);if(tab.dataset.tab==='insights')showInsights();if(tab.dataset.tab==='orders')orders().catch(e=>toast(e.message));return;}
+  const settle=e.target.closest('[data-settle]');
+  if(settle){
+    const status=settle.dataset.value;
+    if(!confirm(status==='paid'?'O valor integral já foi recebido? Confirme somente após conferir o pagamento.':'Cancelar e devolver os itens ao estoque?'))return;
+    settle.disabled=true;
+    try{
+      await api('/api/admin/orders/'+settle.dataset.settle+'/delivery-payment',{method:'POST',body:JSON.stringify({status})});
+      if($('#tab-kitchen').hidden)await orders();
+      else $('[data-section="Delivery"]').click();
+      toast(status==='paid'?'Recebimento confirmado.':'Pedido cancelado.');
+    }catch(error){toast(error.message);}
+    finally{settle.disabled=false;}
+    return;
+  }
   const sync=e.target.closest('[data-sync]');if(sync){sync.disabled=true;try{await api(`/api/admin/orders/${sync.dataset.sync}/sync`,{method:'POST',body:'{}'});await orders();toast('Status consultado no Mercado Pago.');}catch(e){toast(e.message);sync.disabled=false;}}
 });
 $('#photo-preview').onerror=()=>{$('#photo-preview').src='/marca.jpeg';};
@@ -173,7 +194,7 @@ function finance(){
  const rows=model.ledger.filter(i=>i.date.startsWith(month)).sort((a,b)=>b.date.localeCompare(a.date));
  const sum=sign=>rows.reduce((s,i)=>s+Math.max(0,sign*i.amount),0);
  return '<h2>Financeiro</h2><p>Inclui vendas online pagas pela data de pagamento ou criação e encomendas recebidas. Lance apenas outros movimentos. Valores brutos, sem dedução automática de taxas.</p>'+
- box('A receber • encomendas',money(model.jobs.reduce((s,j)=>s+outstanding(j),0)))+field('Mês','month',month,'month')+`<div class="k-grid">${box('Entradas',money(sum(1)))}${box('Saídas',money(sum(-1)))}${box('Saldo',money(sum(1)-sum(-1)))}</div>`+
+ box('A receber • pagamento na entrega',money(doorOrders.reduce((s,o)=>s+o.total,0)))+box('A receber • encomendas',money(model.jobs.reduce((s,j)=>s+outstanding(j),0)))+field('Mês','month',month,'month')+`<div class="k-grid">${box('Entradas',money(sum(1)))}${box('Saídas',money(sum(-1)))}${box('Saldo',money(sum(1)-sum(-1)))}</div>`+
  form('entry',choose('Movimento','kind',[['out','Despesa'],['in','Receita']])+field('Descrição','name')+num('Valor (R$)','amount')+field('Data','date',today(),'date'),'Registrar movimento')+
  (rows.map(i=>`<div class="k-row"><span>${br(i.date)} • ${esc(i.name)}</span><strong>${money(i.amount)}</strong>${i.id&&!i.reversal&&!i.reversed?btn('Estornar','reverse',i.id):''}</div>`).join('')||empty);
 }
@@ -212,9 +233,10 @@ function vendors(){
  return lots.length?box(i.name,lots.map(l=>`<p>${esc(by(model.vendors,l.vendor).name)} • ${br(l.date)} • ${money(l.price)} por ${qty(l.qty,i.unit)} • R$ ${(l.price/l.qty).toFixed(4).replace('.',',')}/${esc(i.unit)}</p>`).join('')):'';
  }).join('');
 }
+let doorOrders=[];
 function delivery(){
  const routes=model.jobs.filter(j=>j.mode==='delivery'&&!['Cancelada','Entregue'].includes(j.status)).sort((a,b)=>(a.due+a.time).localeCompare(b.due+b.time));
- return '<h2>Entregas programadas</h2>'+fold('Regiões e frete',form('zone',field('Bairro ou região','name')+num('Frete em R$','fee',0,0),'Salvar região')+model.zones.map(z=>`<p>${esc(z.name)} • ${money(z.fee)}</p>`).join(''))+
+ return '<h2>Pagamentos na entrega</h2>'+(doorOrders.map(orderCard).join('')||'<p>Sem cobranças pendentes.</p>')+'<h2>Entregas programadas</h2>'+fold('Regiões e frete',form('zone',field('Bairro ou região','name')+num('Frete em R$','fee',0,0),'Salvar região')+model.zones.map(z=>`<p>${esc(z.name)} • ${money(z.fee)}</p>`).join(''))+
  fold('Entregadores',contactForm('driver')+model.drivers.map(d=>`<p>${esc(d.name)} • ${esc(d.contact)}</p>`).join(''))+
  fold('Capacidade • zero significa sem limite',form('limits',num('Unidades por dia de produção','capacity',model.capacity||0,0,1)+num('Entregas por hora','slotLimit',model.slotLimit||0,0,1),'Salvar limites'))+
  (routes.map(j=>box(`${br(j.due)} às ${j.time} • ${j.customer}`,`<p>${esc(j.address)} • ${esc(j.zone)} • ${money(j.freight)}<br>${esc(j.contact)} • ${esc(j.status)} • ${esc(j.driver||'Sem entregador')}</p>`+
@@ -347,7 +369,7 @@ function definitions(){
  return {
  'Ingredientes':type('Nome|Compra|Custo|Base|Custo por unidade',m.ingredients.map(i=>[i.name,i.measure?i.measure.quantity+' '+i.measure.unit:qty(i.qty,i.unit),money(i.price),qty(i.qty,i.unit),'R$ '+(i.price/i.qty).toFixed(5).replace('.',',')+'/'+i.unit])),
  'Produtos':type('Produto|Situação|Estoque|Preço',m.products.map(p=>[p.name,p.active?'Ativo':'Pausado',p.stock,money(p.price)])),
- 'Pedidos online':type('Criação|Código|Situação|Modalidade|Total',reportOrders.map(o=>[day(o.createdAt),o.id,statuses[o.status]||o.status,o.fulfillment==='delivery'?'Entrega':'Retirada',money(o.total)]),true),
+ 'Pedidos online':type('Criação|Código|Situação|Modalidade|Pagamento|Troco|Total',reportOrders.map(o=>[day(o.createdAt),o.id,statuses[o.status]||o.status,o.fulfillment==='delivery'?'Entrega':'Retirada',(o.payOnDelivery?'Na entrega • ':'Online • ')+(paymentNames[o.method]||'—'),money(o.changeDue||0),money(o.total)]),true),
  'Encomendas':type('Entrega|Cliente|Produto|Qtd.|Etapa|Total|Recebido|Saldo',jobs.map(j=>[j.due,j.customer,j.product,j.qty,j.status,money(j.total),money(paid(j)),money(outstanding(j))]),true),
  'Orçamentos':type('Validade|Cliente|Produto|Situação|Total',m.quotes.map(q=>[q.valid,q.customer,q.product,q.status==='Proposta'&&q.valid<today()?'Expirada':q.status,money(q.total)]),true),
  'PDV':type('Venda|Produto|Qtd.|Pagamento|Valor',m.jobs.filter(j=>j.channel==='PDV').map(j=>[j.completed,j.product,j.qty,j.method,j.total]),true,4),
@@ -362,7 +384,7 @@ function definitions(){
  'Delivery':type('Entrega|Hora|Cliente|Região|Entregador|Situação|Frete',jobs.filter(j=>j.mode==='delivery').map(j=>[j.due,j.time,j.customer,j.zone,j.driver||'—',j.status,money(j.freight)]),true),
  'Clientes':type('Cliente|Contato|Compras|Recebido|Em aberto',[...clients.values()].map(c=>[...c.slice(0,3),money(c[3]),money(c[4])])),
  'Financeiro':type('Data|Lançamento|Valor',m.ledger.map(l=>[l.date,l.name,l.amount]),true,2),
- 'A receber':type('Vencimento previsto|Cliente|Produto|Saldo',jobs.filter(outstanding).map(j=>[j.due,j.customer,j.product,outstanding(j)]),true,3),
+ 'A receber':type('Vencimento previsto|Cliente|Produto|Saldo',jobs.filter(outstanding).map(j=>[j.due,j.customer,j.product,outstanding(j)]).concat(doorOrders.map(o=>[day(o.createdAt),o.customer.name,'Entrega • '+paymentNames[o.method],o.total])),true,3),
  'Atividade':type('Data|Hora|Usuário|Ação',reportEvents.map(e=>[day(e.at),new Date(e.at).toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo'}),e.actor,e.action]),true)
  };
 }
@@ -419,6 +441,10 @@ async function load(body){
  try{
   model=await api(endpoint,body?{method:'POST',body:JSON.stringify({...body,version:model.version})}:{});
 
+  if(['Delivery','Financeiro','Relatórios'].includes(page)){
+    const result=await api('/api/admin/orders');
+    doorOrders=result.orders.filter(o=>o.status==='delivery_pending');
+  }
   if(page==='Relatórios'){
     const details=await api('/api/admin/report-data');
     reportOrders=details.orders;reportEvents=details.events;

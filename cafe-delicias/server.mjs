@@ -17,6 +17,7 @@ const root=dirname(fileURLToPath(import.meta.url));
 const secureEqual=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const hash=(p,s)=>scryptSync(p,s,64).toString('hex');
 const publicOrder=o=>({id:o.id,createdAt:o.createdAt,status:o.status,fulfillment:o.fulfillment,items:o.items,subtotal:o.subtotal,deliveryFee:o.deliveryFee,total:o.total,method:o.method,checkoutUrl:o.checkoutUrl||null,
+  ...(o.payOnDelivery?{payOnDelivery:true,cashTendered:o.cashTendered,changeDue:o.changeDue}:{}),
   ...(o.status==='pending'&&o.ordersPayment?{payment:o.ordersPayment}:{}),
   ...(o.transparentCheckout&&!o.ordersApi&&o.status==='pending'&&o.paymentId&&['pix','boleto'].includes(o.method)?{paymentId:o.paymentId}:{})});
 const checkoutReceipt=o=>({id:o.id,receiptToken:o.receiptToken,status:o.status});
@@ -158,7 +159,7 @@ export async function createApp(options={}) {
   async function recordPayment(p,transparent=false) {
     return store.update(s=>{
       const o=s.orders.find(o=>o.id===p.external_reference);
-      if(!o||o.ordersApi||Boolean(o.transparentCheckout)!==transparent)return;
+      if(!o||o.payOnDelivery||o.ordersApi||Boolean(o.transparentCheckout)!==transparent)return;
       if(p.currency_id!=='BRL'||Math.round(Number(p.transaction_amount)*100)!==o.total) throw new ShopError('Valor do pagamento não corresponde ao pedido.',409);
       if(transparent&&p.payment_type_id!==paymentType(o.method))throw new ShopError('Meio de pagamento não corresponde ao pedido.',409);
       if(['paid','refunded','charged_back'].includes(o.status)&&o.paymentId&&String(o.paymentId)!==String(p.id))return o;
@@ -206,21 +207,24 @@ export async function createApp(options={}) {
     if(!order||!raw.transactions?.payments?.length)return;
     return recordOrdersPayment(order.id,checkoutOrderPayment(normalizeMercadoPagoOrder(raw),order));
   }
-  async function reserveCheckout(b,customer,{transparent=false,expectedTotal,ordersApi=false}={}) {
-    const fingerprint=createHash('sha256').update(JSON.stringify({items:b.items,fulfillment:b.fulfillment,method:b.method,customer})).digest('hex');
+  async function reserveCheckout(b,customer,{transparent=false,expectedTotal,ordersApi=false,delivery=null}={}) {
+    const fingerprint=createHash('sha256').update(JSON.stringify({items:b.items,fulfillment:b.fulfillment,method:b.method,customer,...(delivery?{delivery,expectedTotal}:{})})).digest('hex');
     return store.update(s=>{
       checkoutAvailable(s);
       const previous=s.orders.find(o=>o.key===b.key);
       if(previous){
-        if(previous.fingerprint!==fingerprint||Boolean(previous.transparentCheckout)!==transparent||Boolean(previous.ordersApi)!==ordersApi||
+        if(Boolean(previous.payOnDelivery)!==Boolean(delivery)||previous.fingerprint!==fingerprint||Boolean(previous.transparentCheckout)!==transparent||Boolean(previous.ordersApi)!==ordersApi||
             (transparent&&previous.total!==expectedTotal))throw new ShopError('Seu pedido foi alterado. Atualize a sacola.',409);
         return {order:previous,created:false};
       }
       const q=quote(s,b);
-      if(transparent&&q.total!==expectedTotal)throw new ShopError('O valor do pedido mudou. Volte para conferir o total.',409);
+      if(delivery&&delivery.tender!==null&&delivery.tender<q.total)throw new ShopError('Informe um valor em dinheiro igual ou maior que o total.');
+      if((transparent||delivery)&&q.total!==expectedTotal)throw new ShopError('O valor do pedido mudou. Volte para conferir o total.',409);
       const order={...q,id:randomUUID(),key:b.key,fingerprint,receiptToken:randomBytes(24).toString('hex'),customer,
         fulfillment:b.fulfillment,method:b.method,status:'creating',createdAt:new Date().toISOString(),...(transparent?{transparentCheckout:true}:{}),
-        ...(ordersApi?{ordersApi:true}:{})};
+        ...(ordersApi?{ordersApi:true}:{}),
+        ...(delivery?{payOnDelivery:true,status:'delivery_pending',cashTendered:delivery.tender,
+          changeDue:delivery.tender===null?0:delivery.tender-q.total}:{})};
       for(const item of q.items)s.products.find(p=>p.id===item.id).stock-=item.quantity;
       s.orders.unshift(order);
       return {order,created:true};
@@ -317,7 +321,7 @@ export async function createApp(options={}) {
       }
       if(path==='/api/admin/report-data'&&req.method==='GET'){
         const state=await store.read();
-        return json({orders:state.orders.map(({id,createdAt,status,fulfillment,total})=>({id,createdAt,status,fulfillment,total})),
+        return json({orders:state.orders.map(({id,createdAt,status,fulfillment,total,method,payOnDelivery,changeDue})=>({id,createdAt,status,fulfillment,total,method,payOnDelivery,changeDue})),
           events:state.managementEvents||[]});
       }
       if(path==='/api/admin/insights'&&req.method==='GET'){
@@ -382,9 +386,39 @@ export async function createApp(options={}) {
         if(!order)throw new ShopError('Pedido não encontrado.',404);
         return printable(orderReceipt(order,url.searchParams.get('paper')));
       }
+      const settle=path.match(/^\/api\/admin\/orders\/([a-f0-9-]+)\/delivery-payment$/);
+      if(settle&&req.method==='POST'){
+        const input=await body(req,1024);
+        if(!['paid','cancelled'].includes(input?.status))throw new ShopError('Ação inválida.');
+        return json(await store.update(s=>{
+          const o=s.orders.find(o=>o.id===settle[1]);
+          if(!o?.payOnDelivery)throw new ShopError('Pedido para pagamento na entrega não encontrado.',404);
+          if(o.status===input.status)return {status:o.status};
+          if(o.status!=='delivery_pending')throw new ShopError('Este pedido já foi finalizado.',409);
+          o.status=input.status;
+          o.updatedAt=new Date().toISOString();
+          if(o.status==='paid')o.paidAt=o.updatedAt;
+          else releasePaymentStock(s,o);
+          recordEvent(s,session.username||adminUsername,'Entrega '+o.id.slice(0,8)+(o.status==='paid'?' • recebido':' • cancelado'));
+          return {status:o.status};
+        }));
+      }
+      if(path==='/api/checkout/delivery'&&req.method==='POST'){
+        const b=await body(req,20000);
+        if(b?.fulfillment!=='delivery'||!['pix','cash','credit','debit'].includes(b.method))
+          throw new ShopError('Escolha uma forma de pagamento na entrega.');
+        if(typeof b.key!=='string'||!/^[a-f0-9-]{32,64}$/.test(b.key)||b.consent!=='on')
+          throw new ShopError('Confira os dados e o consentimento do pedido.');
+        const tender=b.cashTendered??null;
+        if(tender!==null&&(b.method!=='cash'||!Number.isSafeInteger(tender)||tender<1||tender>100000000))
+          throw new ShopError('Valor em dinheiro inválido.');
+        const {order}=await reserveCheckout(b,customerInput(b),{delivery:{tender},expectedTotal:b.expectedTotal});
+        return json(checkoutReceipt(order));
+      }
       const syncMatch=path.match(/^\/api\/admin\/orders\/([a-f0-9-]+)\/sync$/);
       if(syncMatch&&req.method==='POST'){
         const o=(await store.read()).orders.find(o=>o.id===syncMatch[1]);if(!o)throw new ShopError('Pedido não encontrado.',404);
+        if(o.payOnDelivery)throw new ShopError('Confirme o recebimento na entrega pelo painel.',409);
         const transparent=Boolean(o.transparentCheckout);
         if(transparent&&!transparentWebhookReady())throw new ShopError('A consulta de pagamentos não está configurada.',503);
         if(o.ordersApi){

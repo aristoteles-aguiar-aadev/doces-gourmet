@@ -31,7 +31,7 @@ export function insights(state,period,now=new Date()){
   }
   const active=jobs.filter(j=>!['Entregue','Cancelada'].includes(j.status));
   const pending=jobs.filter(j=>!j.received&&j.status!=='Cancelada').length+
-    state.orders.filter(o=>o.status==='pending').length;
+    state.orders.filter(o=>['pending','delivery_pending'].includes(o.status)).length;
   const calendar=new Map();
   for(const job of active){
     const row=calendar.get(job.production)||{date:job.production,units:0,count:0};

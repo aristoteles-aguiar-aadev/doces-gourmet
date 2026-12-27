@@ -49,7 +49,31 @@ function renderCart(){
   $('#cart-content').innerHTML=`<div class="cart-items">${cartItems().map(i=>`<article class="cart-item"><img src="${esc(i.product?.image||'/marca.jpeg')}" alt="${esc(i.product?.name||'Produto indisponível')}"><div><h3>${esc(i.product?.name||'Produto indisponível')}</h3><span class="cart-item-price">${i.product?money(i.product.price*i.quantity):'Remova este item'}${i.product&&i.quantity>i.product.stock?' · estoque alterado':''}</span><div class="cart-item-bottom"><div class="quantity"><button data-quantity="${esc(i.id)}" data-delta="-1" aria-label="Diminuir quantidade">−</button><span>${i.quantity}</span><button data-quantity="${esc(i.id)}" data-delta="1" aria-label="Aumentar quantidade" ${!i.product||i.quantity>=i.product.stock?'disabled':''}>+</button></div><button class="text-button" data-remove="${esc(i.id)}">Remover</button></div></div></article>`).join('')}</div><div class="cart-footer"><div class="summary-line total"><strong>Subtotal</strong><strong>${money(subtotal())}</strong></div><p>Entrega, quando disponível, calculada na próxima etapa.</p>${invalid?'<div class="error-message">Alguns itens não estão mais disponíveis nessa quantidade. Ajuste a sacola para continuar.</div>':''}<button class="button primary full" id="go-checkout" ${invalid?'disabled':''}>Continuar meu pedido ${icon('arrow')}</button>${invalid?'':whatsappOrder()}<span class="secure-note">${icon('shield')} Feito com carinho. Pago com segurança.</span></div>`;images($('#cart-content'));
 }
 function detail(id){const p=catalog.products.find(p=>p.id===id);if(!p)return;$('#product-detail').innerHTML=`<div class="detail-grid"><img class="detail-photo" src="${esc(p.image)}" alt="${esc(p.name)}"><div class="detail-copy"><span class="eyebrow">${esc(p.category)}</span><h2 id="detail-title">${esc(p.name)}</h2><p>${esc(p.description)}</p><p class="allergens"><strong>Ingredientes e alergênicos</strong><br>${esc(p.allergens||'Consulte a loja antes de comprar se você tem alguma restrição alimentar.')}</p><span class="product-price">${money(p.price)}<small>${esc(p.unit)} · ${p.stock} ${p.stock===1?'disponível':'disponíveis'}</small></span><button class="button primary full" data-add="${esc(p.id)}" ${p.stock===0?'disabled':''}>${p.stock===0?'Esgotado por hoje':'Adicionar à sacola'} ${icon('plus')}</button></div></div>`;images($('#product-detail'));$('#product-dialog').showModal();}
-function checkoutSummary(){const form=$('#checkout-form'),delivery=form.elements.fulfillment.value==='delivery',fee=delivery?catalog.settings.deliveryFee:0;$('#address-field').hidden=!delivery;form.elements.address.required=delivery;$('#fulfillment-info').textContent=delivery?`Região atendida: ${catalog.settings.deliveryArea}. Taxa: ${money(fee)}. Confira se seu endereço está nessa região.`:catalog.settings.pickupAddress||'O endereço de retirada será informado pela loja antes da abertura dos pedidos.';$('#checkout-summary').innerHTML=cartItems().map(i=>`<div class="summary-item"><span>${esc(i.product?.name||'Indisponível')}<small>${i.quantity} × ${money(i.product?.price||0)}</small></span><strong>${money((i.product?.price||0)*i.quantity)}</strong></div>`).join('')+`<div class="summary-line"><span>Subtotal</span><span>${money(subtotal())}</span></div><div class="summary-line"><span>${delivery?'Entrega':'Retirada'}</span><span>${fee?money(fee):'Grátis'}</span></div><div class="summary-line total"><strong>Total</strong><strong>${money(subtotal()+fee)}</strong></div>`;}
+const doorNames={pix:'PIX',cash:'Dinheiro',credit:'Cartão de crédito',debit:'Cartão de débito'};
+function doorControls(form,delivery,total){
+  const f=form.elements;
+  $('#when-field').hidden=!delivery;
+  if(!delivery)f.when.value='online';
+  const local=delivery&&f.when.value==='delivery';
+  const cash=local&&f.doorMethod.value==='cash',needs=cash&&f.changeNeeded.checked;
+  $('#at-door').hidden=!local;
+  $('#checkout-form .payment-choices').hidden=local;
+  $('#change-field').hidden=!cash;
+  $('#tender-field').hidden=!needs;
+  f.tender.disabled=!needs;f.tender.required=needs;f.tender.min=(total/100).toFixed(2);
+  const change=Math.round(f.tender.valueAsNumber*100)-total;
+  $('#cash-result').textContent=!needs?'':change>=0?'Troco: '+money(change):'Informe pelo menos '+money(total);
+  const enabled=!catalog.settings.catalogExample&&Boolean(catalog.settings.pickupAddress)&&(local||catalog.paymentsReady);
+  $('#pay-button').disabled=!enabled||form.dataset.busy==='1';
+  $('#pay-button').textContent=local?'Confirmar pedido':'Ir para pagamento';
+  $('#checkout-form .secure-note').hidden=local;
+  $('#payment-help').textContent=local?
+    (cash?'Pague em dinheiro ao receber.':f.doorMethod.value==='pix'?'Faça o PIX ao receber e aguarde a confirmação.':'O entregador levará a maquininha.'):
+    catalog.paymentPublicKey?'Escolha a forma de pagamento online.':'Você concluirá o pagamento no Mercado Pago.';
+  $('#payment-notice').textContent=!enabled?'Esta opção não está disponível no momento.':
+    local?'O pagamento será feito na entrega. Nenhuma cobrança online será realizada.':'O pedido fica reservado enquanto você conclui o pagamento.';
+}
+function checkoutSummary(){const form=$('#checkout-form'),delivery=form.elements.fulfillment.value==='delivery',fee=delivery?catalog.settings.deliveryFee:0;doorControls(form,delivery,subtotal()+fee);$('#address-field').hidden=!delivery;form.elements.address.required=delivery;$('#fulfillment-info').textContent=delivery?`Região atendida: ${catalog.settings.deliveryArea}. Taxa: ${money(fee)}. Confira se seu endereço está nessa região.`:catalog.settings.pickupAddress||'O endereço de retirada será informado pela loja antes da abertura dos pedidos.';$('#checkout-summary').innerHTML=cartItems().map(i=>`<div class="summary-item"><span>${esc(i.product?.name||'Indisponível')}<small>${i.quantity} × ${money(i.product?.price||0)}</small></span><strong>${money((i.product?.price||0)*i.quantity)}</strong></div>`).join('')+`<div class="summary-line"><span>Subtotal</span><span>${money(subtotal())}</span></div><div class="summary-line"><span>${delivery?'Entrega':'Retirada'}</span><span>${fee?money(fee):'Grátis'}</span></div><div class="summary-line total"><strong>Total</strong><strong>${money(subtotal()+fee)}</strong></div>`;}
 async function checkout(){
   try{await loadCatalog();renderCart();if(!cart.length||cartItems().some(i=>!i.product||i.quantity>i.product.stock))return toast('Confira os itens e o estoque na sua sacola.');
     $('#cart-dialog').close();const form=$('#checkout-form');form.elements.fulfillment.value='pickup';form.elements.fulfillment[1].disabled=!catalog.settings.deliveryEnabled;
@@ -59,7 +83,12 @@ async function checkout(){
     $('#checkout-error').hidden=true;checkoutSummary();$('#checkout-dialog').showModal();
   }catch(e){toast(e.message);}
 }
-$('#checkout-form').addEventListener('change',()=>{checkoutKey=crypto.randomUUID();checkoutSummary();});
+$('#checkout-form').addEventListener('change',e=>{
+  const f=e.currentTarget.elements;
+  if(e.target.name==='fulfillment'&&f.fulfillment.value==='delivery'&&!catalog.paymentsReady)f.when.value='delivery';
+  checkoutKey=crypto.randomUUID();checkoutSummary();
+});
+$('#checkout-form').elements.tender.addEventListener('input',checkoutSummary);
 
 function loadPaymentSdk(){
   if(window.MercadoPago)return Promise.resolve(window.MercadoPago);
@@ -179,11 +208,22 @@ $('#checkout-form').addEventListener('submit',async event=>{
   const button=$('#pay-button');
   if(button.disabled||!form.reportValidity())return;
   button.disabled=true;
-  button.textContent='Preparando seu pagamento…';
+  form.dataset.busy='1';
+  button.textContent='Confirmando pedido…';
   const errorMessage=$('#checkout-error');
   errorMessage.hidden=true;
   try{
     const order={...Object.fromEntries(new FormData(form)),items:cart.map(item=>({...item})),key:checkoutKey};
+    const {when,doorMethod,changeNeeded,tender}=order;
+    delete order.when;delete order.doorMethod;delete order.tender;delete order.changeNeeded;
+    if(order.fulfillment==='delivery'&&when==='delivery'){
+      order.method=doorMethod;
+      order.expectedTotal=subtotal()+catalog.settings.deliveryFee;
+      if(doorMethod==='cash'&&changeNeeded)order.cashTendered=Math.round(Number(tender)*100);
+      const result=await api('/api/checkout/delivery',{method:'POST',body:JSON.stringify(order)});
+      saveReceipt(result,true);cart=[];saveCart();$('#checkout-dialog').close();form.reset();
+      await receipt(result.id,result.receiptToken);return;
+    }
     if(catalog.paymentPublicKey)await openTransparentPayment(order);
     else{
       const result=await api('/api/checkout',{method:'POST',body:JSON.stringify(order)});
@@ -195,10 +235,10 @@ $('#checkout-form').addEventListener('submit',async event=>{
     errorMessage.hidden=false;
   }finally{
     button.disabled=false;
-    button.innerHTML=`Ir para pagamento ${icon('arrow')}`;
+    delete form.dataset.busy;checkoutSummary();
   }
 });
-const statusLabels={creating:'Preparando pagamento',pending:'Aguardando pagamento',paid:'Pagamento confirmado ♡',rejected:'Pagamento não aprovado',cancelled:'Pagamento cancelado',refunded:'Pagamento reembolsado',charged_back:'Pagamento contestado',in_mediation:'Pagamento em análise'};
+const statusLabels={delivery_pending:'Aguardando pagamento na entrega',creating:'Preparando pagamento',pending:'Aguardando pagamento',paid:'Pagamento confirmado ♡',rejected:'Pagamento não aprovado',cancelled:'Pagamento cancelado',refunded:'Pagamento reembolsado',charged_back:'Pagamento contestado',in_mediation:'Pagamento em análise'};
 
 function resetPaymentStatus(){
   statusVersion++;
@@ -241,7 +281,10 @@ async function receipt(id,key){
   try{
     const {order:o}=await api(`/api/orders/${encodeURIComponent(id)}?key=${encodeURIComponent(key)}`);
     resetPaymentStatus();
-    const message={paid:'Recebemos a confirmação do pagamento.',rejected:'O pagamento foi recusado. Volte à sacola para tentar novamente.',
+    const message=o.payOnDelivery?
+      (o.status==='paid'?'Pagamento recebido.':o.status==='cancelled'?'Pedido cancelado.':
+        'Na entrega: '+doorNames[o.method]+(o.cashTendered?' • Troco para '+money(o.cashTendered)+': '+money(o.changeDue):'')):
+      {paid:'Recebemos a confirmação do pagamento.',rejected:'O pagamento foi recusado. Volte à sacola para tentar novamente.',
       creating:'Estamos verificando o pagamento. Atualize o status antes de tentar pagar novamente.'}[o.status]||'O pagamento será confirmado pelo Mercado Pago.';
     $('#receipt-content').innerHTML=`${icon(o.status==='paid'?'heart':'shield')}<h2 id="receipt-title">${o.status==='paid'?'Seu carinho está a caminho!':'Acompanhe seu pedido'}</h2><span class="receipt-status">${esc(statusLabels[o.status]||o.status)}</span><p>Pedido ${esc(o.id.slice(0,8).toUpperCase())}<br>${message}</p>${o.items.map(i=>`<div class="summary-line"><span>${i.quantity} × ${esc(i.name)}</span><span>${money(i.price*i.quantity)}</span></div>`).join('')}<div class="summary-line total"><strong>Total</strong><strong>${money(o.total)}</strong></div>${o.paymentId?'<div id="payment-status-fields" role="status">Carregando instruções de pagamento…</div>':''}<button class="button secondary full" id="refresh-order">Atualizar status</button>${o.status==='pending'&&o.checkoutUrl?`<a class="button primary full" href="${esc(o.checkoutUrl)}">Retomar pagamento ${icon('arrow')}</a>`:''}`;
     $('#refresh-order').onclick=()=>receipt(id,key);
@@ -251,7 +294,7 @@ async function receipt(id,key){
     if(['paid','cancelled','rejected','refunded','charged_back'].includes(o.status)&&savedReceipt()?.id===id){
       try{sessionStorage.removeItem('delicias-pedido');}catch{}
     }
-    if(o.status==='paid'){cart=[];saveCart();}
+    if(o.status==='paid'&&!o.payOnDelivery){cart=[];saveCart();}
   }catch(error){toast(error.message);}
 }
 $('#receipt-dialog').addEventListener('close',resetPaymentStatus);

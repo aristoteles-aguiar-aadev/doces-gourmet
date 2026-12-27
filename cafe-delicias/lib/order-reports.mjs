@@ -8,12 +8,12 @@ const money=cents=>currency.format(cents/100);
 const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,char=>({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;',
 })[char]);
-const statuses={
+const statuses={delivery_pending:'Aguardando pagamento na entrega',
   creating:'Preparando checkout',pending:'Aguardando pagamento',paid:'Pago',rejected:'Não aprovado',
   cancelled:'Cancelado',refunded:'Reembolsado',charged_back:'Contestado',in_mediation:'Em análise',
 };
-const requestedTypes={pix:'bank_transfer',boleto:'ticket',credit:'credit_card',debit:'debit_card'};
-const paymentMethods={
+const requestedTypes={cash:'cash',pix:'bank_transfer',boleto:'ticket',credit:'credit_card',debit:'debit_card'};
+const paymentMethods={cash:'Dinheiro',
   bank_transfer:'Pix',ticket:'Boleto',credit_card:'Cartão de crédito',debit_card:'Cartão de débito',
   prepaid_card:'Cartão pré-pago',account_money:'Saldo Mercado Pago',digital_currency:'Linha de crédito',
 };
@@ -49,6 +49,11 @@ function orderDetails(order) {
 function paymentDetails(order, showInstallments=false) {
   const type=order.paymentType||requestedTypes[order.method];
   const method=Object.hasOwn(paymentMethods,type)?paymentMethods[type]:order.paymentType?'Mercado Pago':'Não informada';
+  if(order.payOnDelivery){
+    const info=order.cashTendered?'Receber '+money(order.cashTendered)+' • Troco '+money(order.changeDue):
+      ['credit','debit'].includes(order.method)?'Levar maquininha':order.method==='cash'?'Sem troco':'Conferir PIX';
+    return '<p>Na entrega • '+method+' • '+info+'</p>';
+  }
   let installments='';
   if(showInstallments){
     const count=Number.isSafeInteger(order.installments)&&order.installments>0;

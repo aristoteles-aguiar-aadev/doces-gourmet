@@ -71,7 +71,7 @@ export function overview(s){
     return {...cost(k,r),price:p?.price,name:p?.name??r.name};
   });
   const sales=s.orders.filter(o=>o.status==='paid').map(o=>({
-    name:'Loja • '+o.id.slice(0,8),date:new Date(o.paidAt||o.createdAt).toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'}),amount:o.total
+    name:'Loja • '+o.id.slice(0,8)+(o.payOnDelivery?' • Na entrega • '+({pix:'PIX',cash:'Dinheiro',credit:'Crédito',debit:'Débito'})[o.method]:'' ),date:new Date(o.paidAt||o.createdAt).toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'}),amount:o.total
   }));
   const receipts=k.jobs.flatMap(j=>[
     ...(j.deposit?[{name:'Sinal • '+j.customer,date:j.depositDate,amount:j.deposit}]:[]),

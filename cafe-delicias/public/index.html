@@ -278,6 +278,22 @@
             nós <span class="optional">(opcional)</span><textarea name="notes" maxlength="400"
               placeholder="Alguma observação sobre seu pedido?"></textarea></label>
           <h3><span class="number-dot">3</span> Pagamento</h3>
+          <label id="when-field" hidden>Quando pagar?
+            <select name="when"><option value="online">Pagar online</option><option value="delivery">Pagar na entrega</option></select>
+          </label>
+          <div id="at-door" hidden>
+            <label>Pagamento na entrega
+              <select name="doorMethod">
+                <option value="pix">PIX</option><option value="cash">Dinheiro</option>
+                <option value="credit">Cartão de crédito</option><option value="debit">Cartão de débito</option>
+              </select>
+            </label>
+            <label class="consent" id="change-field" hidden><input type="checkbox" name="changeNeeded"> Precisa de troco?</label>
+            <label id="tender-field" hidden>Troco para quanto (R$)?
+              <input type="number" name="tender" inputmode="decimal" step="0.01" max="1000000" disabled>
+              <span class="field-help" id="cash-result" aria-live="polite"></span>
+            </label>
+          </div>
           <div class="payment-choices"><label class="choice"><input name="method" value="pix" type="radio"
                 checked><span>◈ <strong>PIX</strong><small>Pagamento instantâneo</small></span></label>
             <label class="choice"><input name="method" value="boleto" type="radio">
