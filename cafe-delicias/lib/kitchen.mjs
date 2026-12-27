@@ -36,6 +36,33 @@ function cost(k,r){
   const suggested=Math.ceil(unit*10000/(10000-r.margin-rate));
   return {...r,lines,batch,unit,suggested,floor};
 }
+function referenced(k,id){
+  return Boolean(k.ingredients.find(i=>i.id===id)?.minimum ||
+    k.lots.some(l=>l.item===id) ||
+    k.recipes.some(r=>r.lines.some(l=>l.id===id)) ||
+    k.jobs.some(j=>j.materials?.some(l=>l.id===id)));
+}
+
+// Inventory and recipes use hundredths of g, ml or un, independently of the purchase label.
+function ingredientInput(k,b,name){
+  check(['g','kg','ml','L','un'].includes(b.unit),'Unidade inválida.');
+  const base=({kg:'g',L:'ml'})[b.unit]||b.unit;
+  const scale=base===b.unit?100:100000;
+  const display=b.quantityText===undefined?number(b.qty)/100:Number(b.quantityText);
+  const scaled=display*scale;
+  check(Number.isFinite(scaled)&&Math.abs(scaled-Math.round(scaled))<0.000001,'Confira a precisão da quantidade.');
+  const qty=number(Math.round(scaled));
+  const old=b.id?find(k.ingredients,b.id):null;
+  const linked=old&&old.unit!==base&&referenced(k,old.id);
+  const item={name,price:number(b.price),unit:linked?old.unit:base,qty,measure:null};
+  if(linked){
+    check(Number.isSafeInteger(b.equivalent)&&b.equivalent>0,
+      'Informe o total equivalente da compra em '+old.unit+' para preservar o estoque e as fichas.');
+    item.qty=number(b.equivalent);
+  }
+  if(b.unit!==item.unit)item.measure={unit:b.unit,quantity:qty/scale};
+  return item;
+}
 export function overview(s){
   const k=data(s);
   const products=s.products.map(({id,name,price,active,stock})=>({id,name,price,active,stock}));
@@ -52,7 +79,8 @@ export function overview(s){
   ]);
   const {inventory,plans}=requirements(k);
   const jobs=k.jobs.map(j=>({...j,plan:plans.get(j.id)}));
-  return {...k,jobs,inventory,products,recipes,ledger:[...sales,...receipts,...k.entries]};
+  const ingredients=k.ingredients.map(i=>({...i,linked:referenced(k,i.id)}));
+  return {...k,ingredients,jobs,inventory,products,recipes,ledger:[...sales,...receipts,...k.entries]};
 }
 export function change(s,b){
   const k=data(s);
@@ -61,12 +89,12 @@ export function change(s,b){
   switch(b.action){
     case 'ingredient':{
       const name=label(b.name,60);
-      check(['g','ml','un'].includes(b.unit));
+      // Validate the purchase and the inventory units separately.
       check(!k.ingredients.some(i=>i.id!==b.id&&i.name.toLowerCase()===name.toLowerCase()),'Ingrediente já cadastrado.');
-      const item={name,unit:b.unit,qty:number(b.qty),price:number(b.price)};
+      const item=ingredientInput(k,b,name);
       if(b.id){
         const old=find(k.ingredients,b.id);
-        check(old.unit===item.unit,'Mantenha a unidade original.');
+        // Linked quantities retain their original base unit.
         Object.assign(old,item);
       }else k.ingredients.push({id,...item});
       break;

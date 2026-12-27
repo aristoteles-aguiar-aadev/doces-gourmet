@@ -167,6 +167,7 @@ export function operate(k,b,id){
       ensure(!k.lots.some(l=>l.code===code&&l.item===item.id&&l.vendor===vendor.id),'Lote já lançado.');
       k.lots.push({id,code,item:item.id,qty,left:qty,price,vendor:vendor.id,expires:b.expires,date:today()});
       item.price=price;item.qty=qty;
+      item.measure=multiplier===1?null:{unit:b.unit,quantity:b.qty/100};
       if(b.paid===true)k.entries.push({id,name:'Compra • '+item.name+' • '+code,amount:-price,date:today()});
       break;
     }

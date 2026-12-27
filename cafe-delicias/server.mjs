@@ -315,6 +315,11 @@ export async function createApp(options={}) {
         if(input.approve!==true||current.approved)return json(current);
         return json(await store.update(state=>proposal(state,input.token,true)));
       }
+      if(path==='/api/admin/report-data'&&req.method==='GET'){
+        const state=await store.read();
+        return json({orders:state.orders.map(({id,createdAt,status,fulfillment,total})=>({id,createdAt,status,fulfillment,total})),
+          events:state.managementEvents||[]});
+      }
       if(path==='/api/admin/insights'&&req.method==='GET'){
         const state=await store.read();
         const period=new URL(req.url,'http://localhost').searchParams.get('month');

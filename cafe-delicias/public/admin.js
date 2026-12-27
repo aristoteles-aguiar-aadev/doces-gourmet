@@ -130,12 +130,37 @@ function agenda(){
  (jobs.map(j=>box(`${br(j.production)} • ${j.qty} × ${j.product}`,`<p>${esc(j.customer)} • ${esc(j.contact)}<br>Entrega ${br(j.due)} • ${money(j.total)} • ${j.received?'Pago em '+br(j.received):'Saldo '+money(outstanding(j))+' • Sinal '+money(j.deposit||0)}<br>${esc(j.notes)}<br>${esc(j.mode==='delivery'?'Entrega • '+j.zone:'Retirada')} ${esc(j.time)} • ${j.materials?'Com ficha':'Manual sem ficha'} ${j.proof?' • Recebido: '+esc(j.proof):''}${j.cost!=null?' • Custo '+money(j.cost)+' • Resultado sem frete '+money(j.total-(j.freight||0)-j.cost):''}</p>
  <div class="k-row">${j.token?btn('Copiar acompanhamento','link',j.token):''}<label>Etapa<select data-job="${j.id}">${options(status.map(s=>[s,s]),j.status)}</select></label>${j.status==='Cancelada'?'':btn(j.received?'Desfazer recebimento':'Receber saldo hoje','payment',j.id)+(j.deposit&&!j.received?btn('Remover sinal','refund',j.id):'')}</div>`)).join('')||empty);
 }
+const baseUnit=u=>({kg:'g',L:'ml'})[u]||u;
+const factor=u=>baseUnit(u)===u?1:1000;
 function ingredients(){
  const i=model.ingredients.find(i=>i.id===editing);
- return '<h2>Ingredientes</h2><p>Use a mesma unidade na compra e na receita. Para um quilo, informe 1000 g.</p>'+
- form('ingredient',field('Ingrediente','name',i?.name)+choose('Unidade','unit',['g','ml','un'].map(v=>[v,v]),i?.unit)+num('Quantidade comprada','qty',i?.qty/100||'')+num('Preço da compra (R$)','price',i?fixed(i.price):''),i?'Atualizar custo':'Cadastrar ingrediente')+
- (i?btn('Cancelar edição','edit'):'')+model.ingredients.map(i=>box(i.name,`<p>${money(i.price)} por ${i.qty/100} ${i.unit} • R$ ${(i.price/i.qty).toFixed(4).replace('.',',')}/${i.unit}</p>`+btn('Editar','edit',i.id))).join('');
+ const unit=i?.measure?.unit||i?.unit||'g';
+ const amountBought=i?.measure?.quantity??(i?i.qty/100:'');
+ const equivalent=i?.linked&&baseUnit(unit)!==i.unit;
+ const step=factor(unit)===1?'0.01':'0.00001';
+ const ref=i?.linked?'<label id="equivalent-label" '+(equivalent?'':'hidden')+'>Total da compra em '+esc(i.unit)+' para estoque e fichas<input type="number" name="equivalent" min="0.01" step="0.01" '+(equivalent?'required value="'+i.qty/100+'"':'disabled')+'></label>':'';
+ return '<h2>Ingredientes</h2><p>Cadastre a medida da compra. O estoque e as fichas usam g, ml ou un. Para mudar entre tipos de medida, informe a equivalência total se houver vínculos.</p>'+
+ form('ingredient',field('Ingrediente','name',i?.name)+choose('Unidade da compra','unit',['g','kg','ml','L','un'].map(v=>[v,v]),unit)+num('Quantidade comprada','qty',amountBought,step,step)+ref+num('Preço da compra (R$)','price',i?fixed(i.price):''),i?'Salvar alterações':'Cadastrar ingrediente')+
+ (i?btn('Cancelar edição','edit'):'')+model.ingredients.map(i=>box(i.name,
+ '<p>'+money(i.price)+' por '+(i.measure?i.measure.quantity+' '+esc(i.measure.unit)+' = ':'')+qty(i.qty,i.unit)+' • R$ '+(i.price/i.qty).toFixed(4).replace('.',',')+'/'+esc(i.unit)+'</p>'+btn('Editar','edit',i.id))).join('');
 }
+function changeMeasure(form){
+ const i=model.ingredients.find(i=>i.id===editing);
+ const unit=form.elements.unit.value,previous=form.dataset.previous||i?.measure?.unit||i?.unit||'g';
+ const input=form.elements.qty,ref=form.elements.equivalent;
+ const step=factor(unit)===1?'0.01':'0.00001';
+ input.min=step;input.step=step;
+ if(baseUnit(previous)===baseUnit(unit)&&input.value){
+   input.value=Number((Number(input.value)*factor(previous)/factor(unit)).toFixed(factor(unit)===1?2:5));
+ }else if(i?.measure&&baseUnit(unit)===i.unit)input.value=i.qty/100/factor(unit);
+ if(ref){
+   const needed=baseUnit(unit)!==i.unit;
+   ref.parentElement.hidden=!needed;ref.disabled=!needed;ref.required=needed;
+   if(baseUnit(previous)!==baseUnit(unit))ref.value='';
+ }
+ form.dataset.previous=unit;
+}
+
 function recipes(){
  const r=model.recipes.find(r=>r.product===(editing||model.products[0]?.id));
  const inputs=model.ingredients.map(i=>`<label>${esc(i.name)} (${i.unit})<input type="number" min="0" step="0.01" name="i${i.id}" value="${(r?.lines.find(l=>l.id===i.id)?.qty/100)||''}"></label>`).join('');
@@ -240,7 +265,151 @@ function quotes(){
  (q.status==='Proposta'?btn('Retirar proposta','withdrawQuote',q.id):''))).join('');
 }
 
-const pages={'Agenda':agenda,'Orçamentos':quotes,'PDV':counter,'Produção':production,'Estoque':stock,'Fornecedores':vendors,'Delivery':delivery,'Clientes':customers,'Ingredientes':ingredients,'Fichas e preços':recipes,'Financeiro':finance};
+function reportPdf(title,data){
+ // A4 landscape, built-in PDF fonts and ASCII-only streams for byte-accurate offsets.
+ function literal(value){
+  return [...String(value).normalize('NFC')].map(c=>{
+    const code=({'•':149,'—':151,'–':150,'“':147,'”':148,'’':146,'…':133})[c]||c.codePointAt(0);
+    if(code>255)return '?';
+    return code<32||code>126||'()\\'.includes(c)?'\\'+code.toString(8).padStart(3,'0'):c;
+  }).join('');
+ }
+ const objects=['','<< /Type /Catalog /Pages 2 0 R >>','',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'];
+ const pages=[],width=780/data.headers.length;
+ const ctx=document.createElement('canvas').getContext('2d');
+ ctx.font='bold 9px Arial';
+ function wrap(v,limit){
+  const out=[];let line='';
+  for(const c of String(v)){
+   if(c==='\n'||ctx.measureText(line+c).width>limit-14){out.push(line);line='';}
+   if(c!=='\n')line+=c;
+  }
+  out.push(line);return out;
+ }
+ let stream='',y=0;
+ function draw(x,y,text,size=9,bold=false,color='.19 .13 .14'){
+  stream+=`BT ${color} rg /F${bold?2:1} ${size} Tf ${x.toFixed(2)} ${y} Td (${literal(text)}) Tj ET\n`;
+ }
+ function start(){
+  stream='';draw(31,554,title,20,true,'.52 .17 .28');
+  draw(31,532,data.period.slice(0,105),10);
+  draw(31,514,data.summary,11,true);
+  draw(710,554,'Página '+(pages.length+1),10);
+  stream+='.52 .17 .28 rg 31 463 780 36 re f\n';
+  data.headers.forEach((v,i)=>wrap(v,width).forEach((s,j)=>draw(36+i*width,482-j*11,s,9,true,'1 1 1')));
+  y=448;
+ }
+ function finish(){
+  const id=objects.length;
+  pages.push(id+' 0 R');
+  objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${id+1} 0 R >>`,
+   `<< /Length ${stream.length} >>\nstream\n${stream}endstream`);
+ }
+ start();
+ for(const row of data.rows){
+  const cells=row.map(v=>wrap(v,width));
+  const lines=Math.max(...cells.map(c=>c.length));
+  if(y-lines*12<30&&y<448){finish();start();}
+  for(let n=0;n<lines;n++){
+   if(y<32){finish();start();}
+   cells.forEach((c,i)=>{if(c[n])draw(36+i*width,y,c[n]);});
+   y-=12;
+  }
+  stream+=`.89 .84 .84 RG 31 ${y+4} m 811 ${y+4} l S\n`;y-=12;
+ }
+ finish();
+ objects[2]=`<< /Type /Pages /Kids [${pages.join(' ')}] /Count ${pages.length} >>`;
+ let pdf='%PDF-1.4\n',xref='0000000000 65535 f \n';
+ for(let i=1;i<objects.length;i++){
+  xref+=String(pdf.length).padStart(10,'0')+' 00000 n \n';
+  pdf+=`${i} 0 obj\n${objects[i]}\nendobj\n`;
+ }
+ const startXref=pdf.length;
+ pdf+=`xref\n0 ${objects.length}\n${xref}trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${startXref}\n%%EOF\n`;
+ return new Blob([pdf],{type:'application/pdf'});
+}
+let reportKey='Ingredientes',reportStart='',reportEnd='',reportQuery='',reportOrders=[],reportEvents=[];
+function definitions(){
+ const m=model;
+ const day=v=>new Date(v).toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'});
+ const item=id=>by(m.ingredients,id)||{name:'Removido',unit:''};
+ const type=(headers,rows,dated=false,total=-1)=>({headers:headers.split('|'),rows,dated,total});
+ const paid=j=>j.received?j.total:j.deposit||0;
+ const jobs=m.jobs.filter(j=>j.channel!=='PDV');
+ const clients=new Map();
+ for(const j of m.jobs){
+   if(!j.contact||j.contact==='—'||j.status==='Cancelada')continue;
+   const c=clients.get(j.contact)||[j.customer,j.contact,0,0,0];
+   c[2]++;c[3]+=paid(j);c[4]+=outstanding(j);clients.set(j.contact,c);
+ }
+ return {
+ 'Ingredientes':type('Nome|Compra|Custo|Base|Custo por unidade',m.ingredients.map(i=>[i.name,i.measure?i.measure.quantity+' '+i.measure.unit:qty(i.qty,i.unit),money(i.price),qty(i.qty,i.unit),'R$ '+(i.price/i.qty).toFixed(5).replace('.',',')+'/'+i.unit])),
+ 'Produtos':type('Produto|Situação|Estoque|Preço',m.products.map(p=>[p.name,p.active?'Ativo':'Pausado',p.stock,money(p.price)])),
+ 'Pedidos online':type('Criação|Código|Situação|Modalidade|Total',reportOrders.map(o=>[day(o.createdAt),o.id,statuses[o.status]||o.status,o.fulfillment==='delivery'?'Entrega':'Retirada',money(o.total)]),true),
+ 'Encomendas':type('Entrega|Cliente|Produto|Qtd.|Etapa|Total|Recebido|Saldo',jobs.map(j=>[j.due,j.customer,j.product,j.qty,j.status,money(j.total),money(paid(j)),money(outstanding(j))]),true),
+ 'Orçamentos':type('Validade|Cliente|Produto|Situação|Total',m.quotes.map(q=>[q.valid,q.customer,q.product,q.status==='Proposta'&&q.valid<today()?'Expirada':q.status,money(q.total)]),true),
+ 'PDV':type('Venda|Produto|Qtd.|Pagamento|Valor',m.jobs.filter(j=>j.channel==='PDV').map(j=>[j.completed,j.product,j.qty,j.method,j.total]),true,4),
+ 'Produção':type('Produção|Entrega|Produto|Qtd.|Situação|Embalado|Custo',jobs.map(j=>[j.production,br(j.due),j.product,j.qty,j.status,j.packed?'Sim':'Não',j.cost==null?'—':money(j.cost)]),true),
+ 'Fichas técnicas':type('Produto|Rendimento|Ingrediente|Quantidade|Custo',m.recipes.flatMap(r=>r.lines.map(l=>[r.name,r.yieldCount,l.name,qty(l.qty,l.unit),money(l.cost)]))),
+ 'Precificação':type('Produto|Custo|Preço mínimo|Sugerido|Atual|Margem',m.recipes.map(r=>[r.name,money(r.unit),money(r.floor),money(r.suggested),r.price?money(r.price):'—',r.price?((1-r.unit/r.price-(r.rate||0)/10000)*100).toFixed(2).replace('.',',')+'%':'—'])),
+ 'Estoque':type('Insumo|Válido|Reservado|Livre|Mínimo|Comprar',m.inventory.map(i=>[i.name,...[i.onHand,i.reserved,i.available,i.minimum||0,i.buy].map(n=>qty(n,i.unit))])),
+ 'Compras':type('Compra|Fornecedor|Insumo|Lote|Quantidade|Valor',m.lots.map(l=>[l.date,by(m.vendors,l.vendor)?.name,item(l.item).name,l.code,qty(l.qty,item(l.item).unit),l.price]),true,5),
+ 'Validades':type('Validade|Insumo|Lote|Saldo|Situação',m.lots.filter(l=>l.left).map(l=>[l.expires,item(l.item).name,l.code,qty(l.left,item(l.item).unit),l.expires<today()?'Vencido':'Válido']),true),
+ 'Perdas':type('Data|Insumo|Motivo|Quantidade|Valor',m.losses.map(l=>[l.date,l.name,l.reason,qty(l.qty,l.unit),l.value]),true,4),
+ 'Fornecedores':type('Fornecedor|Contato|Compras|Total',m.vendors.map(v=>{const lots=m.lots.filter(l=>l.vendor===v.id);return [v.name,v.contact,lots.length,lots.reduce((n,l)=>n+l.price,0)]}),false,3),
+ 'Delivery':type('Entrega|Hora|Cliente|Região|Entregador|Situação|Frete',jobs.filter(j=>j.mode==='delivery').map(j=>[j.due,j.time,j.customer,j.zone,j.driver||'—',j.status,money(j.freight)]),true),
+ 'Clientes':type('Cliente|Contato|Compras|Recebido|Em aberto',[...clients.values()].map(c=>[...c.slice(0,3),money(c[3]),money(c[4])])),
+ 'Financeiro':type('Data|Lançamento|Valor',m.ledger.map(l=>[l.date,l.name,l.amount]),true,2),
+ 'A receber':type('Vencimento previsto|Cliente|Produto|Saldo',jobs.filter(outstanding).map(j=>[j.due,j.customer,j.product,outstanding(j)]),true,3),
+ 'Atividade':type('Data|Hora|Usuário|Ação',reportEvents.map(e=>[day(e.at),new Date(e.at).toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo'}),e.actor,e.action]),true)
+ };
+}
+let cachedReports;
+function reports(){
+ cachedReports=definitions();
+ const source=cachedReports[reportKey];
+ const period=source.dated?`<label>De<input name="start" type="date" value="${esc(reportStart)}"></label><label>Até<input name="end" type="date" value="${esc(reportEnd)}"></label>`:'';
+ return `<h2>Relatórios</h2><div class="k-grid">${choose('Relatório','reportKey',Object.keys(cachedReports).map(n=>[n,n]),reportKey)}${period}<label>Buscar<input type="search" name="query" placeholder="Filtrar registros" value="${esc(reportQuery)}"></label></div>
+ <div class="k-row">${btn('Baixar PDF','pdf')}${btn('Exportar CSV','csv')}${btn('Imprimir','paper')}</div><div id="results">${table()}</div>`;
+}
+function filtered(){
+ const {headers,rows,dated,total}=cachedReports[reportKey];
+ const result=rows.filter(r=>!dated||((!reportStart||r[0]>=reportStart)&&(!reportEnd||r[0]<=reportEnd)))
+ .map(r=>({amount:r[total],values:r.map((v,i)=>String(i===total?money(v):dated&&i===0?br(v):v??'—'))}))
+ .filter(r=>r.values.join(' ').toLocaleLowerCase('pt-BR').includes(reportQuery.toLocaleLowerCase('pt-BR')));
+ if(dated)result.sort((a,b)=>a.values[0].split('/').reverse().join('').localeCompare(b.values[0].split('/').reverse().join('')));
+ const summary=result.length+' registros'+(total>=0?' • '+(reportKey==='Financeiro'?'Saldo':'Total')+': '+money(result.reduce((s,r)=>s+r.amount,0)):'');
+ const period=dated?(reportStart?br(reportStart):'Início')+' a '+(reportEnd?br(reportEnd):'hoje e datas futuras'):'Posição atual';
+ return {headers,rows:result.map(r=>r.values),summary,period:period+(reportQuery?' • Busca: '+reportQuery:'')};
+}
+function table(){
+ const d=filtered();
+ return `<h3>${esc(reportKey)}</h3><p>${esc(d.period)} • ${esc(d.summary)}</p><div class="report-scroll"><table><thead><tr>${d.headers.map(v=>'<th>'+esc(v)+'</th>').join('')}</tr></thead><tbody>${d.rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
+}
+function exportRows(op){
+ const d=filtered();
+ if(op==='paper'){
+  const sheet=document.createElement('section');sheet.id='report-print';sheet.innerHTML=table();
+  document.body.append(sheet);window.print();sheet.remove();return;
+ }
+ const csvCell=value=>'"'+(/^[\s\u0000-\u001f]*[=+\-@]/.test(value)?"'":'')+value.replaceAll('"','""')+'"';
+ const blob=op==='pdf'?reportPdf(reportKey,d):new Blob(['\uFEFF'+[d.headers,...d.rows].map(r=>r.map(csvCell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+ const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=reportKey+'-'+today()+'.'+op;
+ link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
+host.addEventListener('input',e=>{
+ if(page!=='Relatórios')return;
+ const t=e.target;
+ if(t.name==='reportKey'){reportKey=t.value;reportQuery='';render();return;}
+ if(t.name==='query')reportQuery=t.value;
+ if(t.name==='start')reportStart=t.value;
+ if(t.name==='end')reportEnd=t.value;
+ $('#results').innerHTML=table();
+});
+
+const pages={'Relatórios':reports,'Agenda':agenda,'Orçamentos':quotes,'PDV':counter,'Produção':production,'Estoque':stock,'Fornecedores':vendors,'Delivery':delivery,'Clientes':customers,'Ingredientes':ingredients,'Fichas e preços':recipes,'Financeiro':finance};
 function render(){
  host.innerHTML='<div class="op-refresh">'+btn('Atualizar','reload')+'</div>'+pages[page]();
 }
@@ -250,6 +419,10 @@ async function load(body){
  try{
   model=await api(endpoint,body?{method:'POST',body:JSON.stringify({...body,version:model.version})}:{});
 
+  if(page==='Relatórios'){
+    const details=await api('/api/admin/report-data');
+    reportOrders=details.orders;reportEvents=details.events;
+  }
   if(['price','counter'].includes(body?.action))await dashboard();
   editing='';render();
   if(body)toast('Alterações salvas.');
@@ -263,6 +436,7 @@ $$('[data-section]').forEach(link=>link.addEventListener('click',()=>{
 }));
 host.onchange=e=>{
  const t=e.target;
+ if(t.name==='unit'&&t.form?.dataset.action==='ingredient')changeMeasure(t.form);
  if(t.name==='day'){day=t.value;render();}
  if(t.name==='month'){month=t.value;render();}
  if(t.dataset.job){
@@ -278,6 +452,7 @@ host.onclick=e=>{
    navigator.clipboard.writeText(location.origin+'/#pedido='+id).then(()=>toast('Link privado copiado. Envie apenas ao cliente.')).catch(()=>prompt('Copie o link privado',location.origin+'/#pedido='+id));return;
  }
  if(op==='withdrawQuote'){if(confirm('Retirar a proposta?'))load({action:op,id});return;}
+ if(['pdf','csv','paper'].includes(op))return exportRows(op);
  if(op==='print')return labelPrint(by(model.jobs,id));
  if(op==='refund'){if(confirm('O sinal foi devolvido? Remover o recebimento do caixa?'))load({action:'payment',id,date:null});return;}
  if(['start','ready','dispatch'].includes(op)){
@@ -316,7 +491,7 @@ host.onsubmit=e=>{
  if(action==='limits'){b.capacity=+f.capacity;b.slotLimit=+f.slotLimit;}
  if(action==='checklist'){b.checked=!!f.checked;b.packed=!!f.packed;}
  if(action==='attempt')b.success=!!f.success;
- if(action==='ingredient')Object.assign(b,{id:editing,price:amount(f.price),qty:amount(f.qty)});
+ if(action==='ingredient')Object.assign(b,{id:editing,price:amount(f.price),quantityText:f.qty,equivalent:f.equivalent?amount(f.equivalent):undefined});
  if(action==='recipe'){
   if(model.recipes.some(r=>r.product===f.product)&&!confirm('Substituir a ficha deste produto?'))return;
   Object.assign(b,{yieldCount:+f.yieldCount,extra:amount(f.extra),margin:amount(f.margin),

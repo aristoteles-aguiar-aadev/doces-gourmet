@@ -161,3 +161,20 @@ body:has(#side-nav[open]){overflow:hidden}
 .op-refresh{text-align:right}
 @media(max-width:520px){.admin-header .container:has(#nav-toggle:not([hidden])){gap:8px}.admin-header .wordmark{min-width:0;max-width:40vw}.admin-header .wordmark img{max-width:100%;height:auto}.admin-header-actions{gap:0}}
 @media(prefers-reduced-motion:no-preference){#side-nav[open]{animation:slide-nav .18s ease-out}@keyframes slide-nav{from{transform:translateX(-100%)}to{transform:none}}}
+
+
+#results{padding:18px 0}
+.report-scroll{overflow:auto;background:var(--paper);border-radius:14px}
+.report-scroll table{width:100%;border-collapse:collapse;font-size:14px;text-align:left}
+.report-scroll th,.report-scroll td{padding:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;min-width:100px}
+.report-scroll th{background:var(--pink);color:var(--rose-dark)}
+#report-print{display:none}
+@media print{
+ body:has(#report-print)>:not(#report-print){display:none!important}
+ #report-print{display:block;color:black;page:reportPage}
+ #report-print .report-scroll{overflow:visible}
+ #report-print table{font-size:9pt;table-layout:fixed}
+ #report-print th,#report-print td{padding:5px;min-width:0}
+ #report-print tr{break-inside:avoid}
+ @page reportPage{size:A4 landscape;margin:12mm}
+}

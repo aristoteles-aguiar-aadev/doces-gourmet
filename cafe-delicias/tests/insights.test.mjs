@@ -54,6 +54,6 @@ test('consulta sem acesso a backup, mutações ou dados pessoais, sessões isola
  assert.equal((await b('admin/insights',owner)).status,401);
  const viewer=await login('leitura','senha-sintetica-2');
  assert.deepEqual((await (await a('admin/insights',viewer)).json()).events,[]);
- for(const path of ['admin/backup','admin/orders','admin/kitchen'])assert.equal((await a(path,viewer)).status,403);
+ for(const path of ['admin/backup','admin/orders','admin/kitchen','admin/report-data'])assert.equal((await a(path,viewer)).status,403);
  assert.equal((await a('admin/kitchen',viewer,input)).status,403);
 });

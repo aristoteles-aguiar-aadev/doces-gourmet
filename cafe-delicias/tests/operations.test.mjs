@@ -114,3 +114,33 @@ test('PDV debita apenas produto pronto, respeita estoque e evita duplicação',(
  assert.throws(()=>add('counter',b));
  assert.throws(()=>add('payment',{id:after.jobs[0].id,date:null}));
 });
+
+
+test('edição em kg mantém lote, recalcula custo e aceita equivalência explícita',()=>{
+ const {add,buy,item,s}=setup();
+ buy('A',100);
+ const edit={id:item,name:'Farinha fina',unit:'kg',quantityText:'1',price:2000};
+ const saved=add('ingredient',edit);
+ assert.equal(saved.ingredients[0].name,edit.name);
+ assert.equal(saved.ingredients[0].measure.quantity,1);
+ assert.equal(saved.ingredients[0].qty,100000);
+ assert.equal(saved.recipes[0].lines[0].cost,800);
+ assert.equal(saved.lots[0].price,1000);
+ assert.throws(()=>add('ingredient',{...edit,unit:'un'}));
+ const converted=add('ingredient',{...edit,unit:'un',quantityText:'2',equivalent:100000});
+ assert.equal(converted.ingredients[0].measure.quantity,2);
+ assert.equal(converted.ingredients[0].unit,'g');
+ assert.equal(converted.inventory[0].onHand,100000);
+ assert.equal(overview(s).recipes[0].lines[0].cost,800);
+});
+test('cadastro sem vínculos aceita correção de unidade, litros e retorno a ml',()=>{
+ const s={orders:[],products:[]};
+ const a={action:'ingredient',name:'Leite',unit:'un',qty:100,price:550};
+ const id=change(s,{...a,version:0}).ingredients[0].id;
+ const l=change(s,{...a,id,unit:'L',quantityText:'0.75',version:1}).ingredients[0];
+ assert.deepEqual([l.unit,l.qty,l.measure.unit],['ml',75000,'L']);
+ const ml=change(s,{...a,id,unit:'ml',quantityText:'750',version:2}).ingredients[0];
+ assert.equal(ml.measure,null);
+ assert.equal(ml.qty,75000);
+ assert.throws(()=>change(s,{...a,id,unit:'kg',quantityText:'0.000001',version:3}));
+});
